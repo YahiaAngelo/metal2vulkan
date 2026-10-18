@@ -2099,9 +2099,11 @@ fn every_view_of_a_written_slot_stays_writable() {
                     .filter(|(_, slot)| slot.index == 0)
                     .map(|(id, _)| *id)
                     .collect();
+                // vphone-linux: a 16-byte leaf through a bound buffer moves word by word
+                // (`lower::access::BIND_OFFSET_ALIGN`), so it adds no `uvec4` view.
                 assert_eq!(
                     data.len(),
-                    if has.has(bytes) { 2 } else { 1 },
+                    if bytes != 16 && has.has(bytes) { 2 } else { 1 },
                     "{what}: views of data"
                 );
                 // The layout counts the slot's views as its binding's variables.
@@ -2315,7 +2317,11 @@ fn leaves_move_as_one_vector(kernels: &[LeafKernel], unit: u32, residuals: &[u32
                 check_l3(&bc, k.name, &p, &what);
                 let (plan, m) =
                     typed_module(&bc, k.name, &p).unwrap_or_else(|e| panic!("{what}: {e}"));
-                let vec = units && k.align >= unit;
+                // vphone-linux: an access through a bound buffer trusts at most 4-byte alignment
+                // (`lower::access::BIND_OFFSET_ALIGN`: Apple's GPUs take bind offsets at any
+                // multiple of 4, and an iOS app binds a `float4x4` buffer at `16k + 4`), so every
+                // leaf here, `data`'s and `out`'s, moves word by word.
+                let vec = false;
                 // A load kernel stores the loaded leaf to `out` at alignment 16, at offset 0 of a
                 // buffer whose bind offset is a multiple of `unit` where it is a `uint2` or
                 // `uint4` buffer.
@@ -2326,10 +2332,9 @@ fn leaves_move_as_one_vector(kernels: &[LeafKernel], unit: u32, residuals: &[u32
                 );
                 assert_eq!(
                     views_of(&m, 1),
-                    match (&k.store, units) {
-                        (Some(_), _) => 0,
-                        (None, true) => 2,
-                        (None, false) => 1,
+                    match &k.store {
+                        Some(_) => 0,
+                        None => 1,
                     },
                     "{what}: views of out"
                 );
@@ -2339,11 +2344,7 @@ fn leaves_move_as_one_vector(kernels: &[LeafKernel], unit: u32, residuals: &[u32
                     .iter()
                     .filter(|o| **o == OP_STORE)
                     .count();
-                let want = match (&k.store, units) {
-                    (Some(_), _) if !vec => words,
-                    (None, false) => words,
-                    _ => 1,
-                };
+                let want = words;
                 assert_eq!(stores, want, "{what}: stores");
                 let data = pattern(48);
                 // A `uint2` or `uint4` buffer is bound at a multiple of its size.
@@ -2628,11 +2629,9 @@ fn a_constant_vector_is_one_uvec4_of_its_uniform_view() {
             assert_eq!(form, BufferForm::Descriptor(want), "{what}");
             link_and_validate(&a, &p).unwrap_or_else(|e| panic!("{what}: L3: {e}"));
             let (plan, m) = typed_module(&bc, "constant_vec4", &p).expect("module");
-            assert_eq!(
-                views_of(&m, 0),
-                if standard { 2 } else { 1 },
-                "{what}: views of in"
-            );
+            // vphone-linux: read word by word (`lower::access::BIND_OFFSET_ALIGN`), so the
+            // uniform view is the only one.
+            assert_eq!(views_of(&m, 0), 1, "{what}: views of in");
             let data = pattern(512);
             let base = p
                 .fields()
