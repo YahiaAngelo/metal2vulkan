@@ -1614,9 +1614,10 @@ pub enum Feature {
     /// float attachment in the interlocked storage form, of the part it names
     /// ([`ExtendedRangeBlend`]).
     ExtendedRangeBlend(ExtendedRangeBlend),
-    /// A program-scope buffer binding of MSL 3.2 (macOS 15 and later), `constant T* constant p
-    /// [[buffer(n)]];` in Apple's `!air.global_bindings` list, valid AIR this version does not
-    /// implement yet.
+    /// A program-scope binding of MSL 3.2 (macOS 15 and later) in Apple's `!air.global_bindings`
+    /// list that this version does not implement: a binding of a role other than a buffer,
+    /// texture, or sampler, or one a function constant gates; a use of a bound global other than
+    /// a load of it; or a bound global in a linked or dynamic library's module.
     ProgramScopeBinding,
     /// A generic pointer (MSL 4.1's `addrspace(8)`) that canonicalization cannot make a pointer of
     /// one address space, by how it comes to hold a space only the run knows
