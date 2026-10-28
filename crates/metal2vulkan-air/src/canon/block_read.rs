@@ -66,6 +66,10 @@ struct Lowered {
     status: bool,
     /// Its access-qualifier immediate, where its declaration states one.
     access: Option<u64>,
+    /// vphone-linux: it passes no sampler (`poison` or `undef`, as iOS 27's compiler emits a
+    /// sampler-less `block_read(coord, offset, lod)`): each read takes the front end's read
+    /// sampler (`air.get_read_sampler`), as Metal builds a sampler-less `read`.
+    sampler_less: bool,
 }
 
 /// The block read `kind` calls, with the call.
@@ -127,11 +131,22 @@ fn plan(parts: &ModuleParts, t: Texture, call: &Call) -> Option<Lowered> {
         Some(i) => Some(literal(parts, *call.args.get(i)?)?),
         None => None,
     };
+    let sampler_less = match layout.index(TexRole::Sampler) {
+        Some(i) => matches!(
+            *call.args.get(i)?,
+            Value::Const(c) if parts
+                .consts
+                .get(c)
+                .is_some_and(|k| matches!(k.value, Const::Poison | Const::Undef))
+        ),
+        None => false,
+    };
     Some(Lowered {
         read: t,
         second,
         status: !null,
         access,
+        sampler_less,
     })
 }
 
@@ -301,6 +316,10 @@ fn function(
     let bytes = u64::from(texel.ty.lanes) * if texel.ty.elem.bits() == 16 { 2 } else { 4 };
     let (tex, tex_ty) = at(TexRole::Texture)?;
     let (smp, smp_ty) = at(TexRole::Sampler)?;
+    let smp = match lowered.sampler_less {
+        true => out.intrinsic("air.get_read_sampler", smp_ty, &[], &[], m)?,
+        false => smp,
+    };
     let (coord, _) = at(TexRole::Coord)?;
     let (offset, _) = at(TexRole::Offset)?;
     let (lod, _) = at(TexRole::Lod)?;
