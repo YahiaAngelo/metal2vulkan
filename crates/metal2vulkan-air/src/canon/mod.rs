@@ -57,6 +57,9 @@
 //!    of nested arrays whose every index the constants bound (constants, and the counters of loops
 //!    whose trip count they decide), and whose address reaches only element accesses, is allocated
 //!    as far as those indices reach; one index with no bound keeps its declared type (`reach`).
+//!    A constexpr sampler a sampling call takes inline, as its
+//!    one-word state (`inttoptr (i64 W to ptr addrspace(2))`), is then given an internal constant
+//!    global of its own, numbered after the listed ones (`inline_sampler`).
 //!    Before SCCP, each OpenCL C vector data load
 //!    or store becomes its element accesses (`vector_data`), and in OpenCL mode each operation of
 //!    a 1D image becomes the 2D texture's that Apple's OpenCL binds for it (`opencl_1d`).
@@ -123,6 +126,7 @@ mod generic;
 mod global_binding;
 mod global_builtin;
 mod inline;
+mod inline_sampler;
 mod interface;
 mod legacy_matrix;
 mod link;
@@ -673,6 +677,9 @@ pub fn specialize_dynamic(
     // A pointer loaded from a field of a constant global is the field's constant: a `constexpr
     // sampler` that SCCP's folded select picked is its sampler state. SCCP runs again over a body
     // that changed, to fold what those constants decide.
+    // A constexpr sampler a sampling call takes inline, as its state word, is given a global of
+    // its own, as a listed one has.
+    let (body, inline_samplers) = inline_sampler::expand(body, &mut parts, m)?;
     let (body, folded) = const_loads::fold(body, &mut parts, m)?;
     // A pointer loaded from a constant table at an index only the run knows is the `select` chain
     // over the table's elements: a `constexpr` sampler table read at a dynamic index.
@@ -859,6 +866,8 @@ pub fn specialize_dynamic(
         Some((pruned.gmap.get(global.index()).copied().flatten()?, state))
     };
     let mut static_samplers: Vec<_> = abi.static_samplers.iter().filter_map(kept).collect();
+    // The samplers written inline follow the listed ones (`inline_sampler`).
+    static_samplers.extend(inline_samplers.iter().filter_map(kept));
     // A function a table can hold is numbered whole, what the entry reaches of it or not; a
     // private function's or a library symbol's as far as the entry reaches it, as the stage's
     // own (Metal numbers none of a private function whose call a function constant removed).
