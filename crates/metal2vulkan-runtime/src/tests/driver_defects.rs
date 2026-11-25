@@ -137,7 +137,7 @@ fn the_committed_profiles_drivers_have_their_defects() {
             Some(DriverId::INTEL_OPEN_SOURCE_MESA) => {
                 vec![COMPRESSION, COUNTS, STALE_PUSHES, ALIASED_BLITS, TRIMS]
             }
-            Some(DriverId::NVIDIA_PROPRIETARY) if desc.device_id == 0x2c19 => {
+            Some(DriverId::NVIDIA_PROPRIETARY) if desc.canonical_device_id() == 0x2c19 => {
                 vec![TEN_BIT_WORDS, UNPINNABLE, VOLUME_RESOLVES]
             }
             Some(DriverId::NVIDIA_PROPRIETARY) => {
