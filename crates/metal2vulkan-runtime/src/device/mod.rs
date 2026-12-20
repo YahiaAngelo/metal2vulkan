@@ -31,6 +31,7 @@ pub(super) mod prime;
 pub(super) mod properties;
 pub(crate) mod queue_quiet;
 pub(crate) mod relay;
+pub(crate) mod simulated_loss;
 mod staging;
 pub(super) mod submit;
 pub(crate) mod submit_stalls;

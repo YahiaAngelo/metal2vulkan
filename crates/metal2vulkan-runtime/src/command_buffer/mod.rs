@@ -3691,11 +3691,18 @@ impl CommandBuffer {
         // Left to wait for the last render encoder's end, where its call left it to the device's
         // lowering thread and the thread has not lowered it, or for the commits left so.
         if failure.is_none() && self.queue_commit(call, hand)? {
+            // vphone-linux: `M2V_SIMULATE_DEVICE_LOSS` (`device/simulated_loss.rs`).
+            crate::device::simulated_loss::after_commit(&self.0.device);
             return Ok(());
         }
         // The last render encoder's end, where its call left it to the device's lowering thread.
         self.settle_end_committing();
-        self.commit_settled(call, failure, CommitRun::AtCall, hand)
+        let committed = self.commit_settled(call, failure, CommitRun::AtCall, hand);
+        // vphone-linux: `M2V_SIMULATE_DEVICE_LOSS` (`device/simulated_loss.rs`).
+        if committed.is_ok() {
+            crate::device::simulated_loss::after_commit(&self.0.device);
+        }
+        committed
     }
 
     /// Under `RenderLoweringPolicy::Worker`, where the command buffer holds a render encoder's
