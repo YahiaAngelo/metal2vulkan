@@ -6213,6 +6213,28 @@ impl CommandBufferShared {
         let sync_file;
         // No rebind encodes it again from here: a group that was never submitted runs nothing.
         self.device.shared().rebinds.no_replays(self);
+        // vphone-linux: a victim of its device's loss that failed before it was scheduled (one
+        // committed as the loss came, whose batch the lost device refused) sets its scheduled
+        // signals now, as Metal's command buffers a GPU recovery fails were scheduled before they
+        // failed, their scheduled signals set. Without them, a program that orders its command
+        // buffers through those signals waits for good: reims-vgpu's FIFO orders each exec after
+        // the one before through its event's scheduled signal, and the guest's FIFO stalled at
+        // the exec after such a victim (a Duo boot at `M2V_SIMULATE_DEVICE_LOSS=3000+`, the 8th
+        // loss). So does one a host step refused (`Refused`, an object the recovery left among
+        // them), whose work Metal runs. Set without the command buffer's lock, as
+        // `run_scheduled` sets them.
+        if matches!(
+            result,
+            Err(CommandBufferError::GpuRecoveryVictim
+                | CommandBufferError::DeviceLost
+                | CommandBufferError::Refused)
+        ) || lock(&self.state).failure == Some(CommandBufferError::Refused)
+        {
+            let signals = std::mem::take(&mut lock(&self.state).scheduled_signals);
+            for (event, value) in signals {
+                event.set(value);
+            }
+        }
         {
             let mut state = lock(&self.state);
             // Every trail of the work it waited for (a pipeline's making, a twin's decode) was
