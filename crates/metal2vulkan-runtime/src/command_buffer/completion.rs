@@ -844,7 +844,11 @@ fn fail(watch: &Watch, ending: Vec<Hold<CommandBufferShared>>, error: CommandBuf
                 (pending.hung, pending.timed_out)
             };
             answers = Answers::Recovered;
-            if !hung && name_hang(device, &failed, timed_out) {
+            // vphone-linux: a simulated loss names no hang (`device/simulated_loss.rs`).
+            if !hung
+                && !crate::device::simulated_loss::simulated(device)
+                && name_hang(device, &failed, timed_out)
+            {
                 lock(&watch.pending).hung = true;
             }
         }
