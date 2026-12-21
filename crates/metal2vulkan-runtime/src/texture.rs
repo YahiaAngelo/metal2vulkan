@@ -2660,7 +2660,10 @@ impl Device {
                 self.degrade_block_decode(&layout);
                 image
             }
-            false => self.with_decoded_twin(image, &layout, descriptor, true)?,
+            false => {
+                let lost = initial == Initial::Lost;
+                self.with_decoded_twin(image, &layout, descriptor, (true, lost))?
+            }
         };
         let record = ViewRecord::of_descriptor(&layout, descriptor);
         let image = image.shared();
@@ -4166,7 +4169,7 @@ impl Device {
         let identity = Identity::new(hazard, false);
         let storage = descriptor.resource_options.storage_mode()?;
         let memoryless = storage == StorageMode::Memoryless;
-        if initial == Initial::Zero && !memoryless {
+        if initial != Initial::AsMetal && !memoryless {
             return self.new_image_starting(
                 plan,
                 layout,
@@ -5247,6 +5250,13 @@ pub(crate) enum Initial {
     /// Zero in every texel, in every storage mode but `Memoryless`: a texture over an IOSurface
     /// plane whose texels Metal lays out in no one place (`Device::surface_texture_apart`).
     Zero,
+    /// vphone-linux: zero in every texel, as [`Zero`](Self::Zero), and a block-compressed
+    /// texture's decode too, transparent black, where its zero blocks decode to another colour
+    /// (an ASTC texture's error-block magenta): a texture a device's recovery made again, its
+    /// contents lost (`texture/carry.rs`). Metal's texture keeps its contents across a GPU
+    /// recovery; zero, which most programs draw as nothing, stands for them better than
+    /// magenta, which a recovered Duo boot showed as a band across the home screen.
+    Lost,
 }
 
 /// How a new image starts ([`Device::new_image_starting`]).

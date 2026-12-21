@@ -4164,7 +4164,7 @@ impl Device {
         };
         self.degrade_alias_route(route, &p.layout, &making);
         let image = match twinned {
-            true => self.with_decoded_twin(image, &p.layout, descriptor, false)?,
+            true => self.with_decoded_twin(image, &p.layout, descriptor, (false, false))?,
             false => {
                 self.degrade_block_decode(&p.layout);
                 image

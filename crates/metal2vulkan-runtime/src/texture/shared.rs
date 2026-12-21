@@ -126,7 +126,7 @@ impl Device {
         if let Owner::Runtime { shareable, .. } = &mut image.owner {
             *shareable = true;
         }
-        let image = self.with_decoded_twin(image, &layout, descriptor, true)?;
+        let image = self.with_decoded_twin(image, &layout, descriptor, (true, false))?;
         let record = ViewRecord::of_descriptor(&layout, descriptor);
         let image = image.shared();
         // Its last step that may fail, before the texture takes its ID (`resource_ids.rs`).

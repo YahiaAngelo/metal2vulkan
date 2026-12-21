@@ -337,6 +337,9 @@ pub(super) struct Decoded {
     /// It was made moved alone (`Start::Moved`): its texels start as the CPU's decode of the zero
     /// blocks, written as the texture is made ([`Image::start_decoded_twin`]).
     started_on_the_cpu: bool,
+    /// vphone-linux: it stands for a texture a recovery made again, its contents lost
+    /// (`Initial::Lost`): its CPU start writes zeros, not the zero blocks' decode.
+    lost: bool,
     /// The layout and descriptor of the texture it was made for, by which an ASTC carrier's
     /// second twin is made ([`Image::make_second_twin`]).
     made_for: (TextureLayout, TextureDescriptor),
@@ -590,13 +593,14 @@ impl Device {
     /// new texture, which the twin starts as (where the image takes host or staging copies, by
     /// the decode the caller stages once the image is shared, [`Image::start_decoded_twin`]);
     /// else the caller decodes the whole twin once the image is shared
-    /// ([`Image::decode_whole`]).
+    /// ([`Image::decode_whole`]). `lost` (vphone-linux, `Initial::Lost`): the twin starts as
+    /// zeros, transparent black, whatever the zero blocks decode to.
     pub(super) fn with_decoded_twin(
         &self,
         mut image: Image,
         layout: &TextureLayout,
         descriptor: &TextureDescriptor,
-        fresh: bool,
+        (fresh, lost): (bool, bool),
     ) -> Result<Image, Error> {
         // An ASTC, PVRTC, ETC2, EAC or 4:2:2 carrier's texels are read through its twin alone
         // (`astc.rs`, `pvrtc.rs`, `etc.rs`, `chroma_pairs.rs`).
@@ -676,7 +680,9 @@ impl Device {
         // A new texture's zero blocks: an ASTC texture's error blocks of magenta, an ETC2 or EAC
         // texture's grey, opaque black or 11-bit 1, a 4:2:2 texture's opaque black; a PVRTC
         // texture's decode to zero, which the twin's first move writes.
-        if let Some(color) = zero_clear(decode).filter(|_| fresh && !routed) {
+        // vphone-linux: a texture a recovery made again starts as zeros (`Initial::Lost`), which
+        // the twin's first move writes.
+        if let Some(color) = zero_clear(decode).filter(|_| fresh && !routed && !lost) {
             let plan = twin.plan();
             let patterned = Patterned::new(Pattern::Color(color), plan.levels, plan.levels);
             let first = FirstMove::new(
@@ -692,6 +698,7 @@ impl Device {
             image: twin,
             decode,
             started_on_the_cpu: routed && fresh,
+            lost,
             made_for: (*layout, *descriptor),
             pairs,
             read,
@@ -1140,7 +1147,10 @@ impl Image {
             true => fit,
             false => (fit / bh).max(1) * bh,
         };
-        let fill = blocks.is_none().then(|| zero_texel(decode));
+        let fill = blocks.is_none().then(|| match decoded.lost {
+            true => Some(vec![0; texel]),
+            false => zero_texel(decode),
+        });
         for image in 0..depth * region.layers {
             for y in (0..height).step_by(rows as usize) {
                 let h = rows.min(height - y);
@@ -1491,6 +1501,7 @@ impl Image {
             image: twin,
             decode,
             started_on_the_cpu: false,
+            lost: false,
             made_for: (layout, own),
             pairs: None,
             read: TwinRead::of(&viewed, decode, false),

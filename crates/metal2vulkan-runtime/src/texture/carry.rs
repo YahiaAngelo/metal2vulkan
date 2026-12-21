@@ -278,7 +278,13 @@ impl Texture {
                     (made, Remade::Over)
                 }
                 None => {
-                    let made = to.texture_as(CALL, descriptor, (IdUse::Runtime, *initial));
+                    // vphone-linux: its contents lost, it reads zero, a block-compressed
+                    // texture's decode too (`Initial::Lost`).
+                    let initial = match initial {
+                        Initial::AsMetal => Initial::Lost,
+                        other => *other,
+                    };
+                    let made = to.texture_as(CALL, descriptor, (IdUse::Runtime, initial));
                     (made, Remade::lost(descriptor))
                 }
             },
