@@ -336,16 +336,19 @@ impl Line {
                 // Past the lost one: its handles go to the line, which recovers.
                 (self.lineage.current).store(lost.generation + 1, Ordering::Release);
                 State::Lost {
-                    lost: serving,
+                    lost: serving.clone(),
                     claimed: false,
                     culprit: None,
                     waited: false,
                 }
             }
-            false => State::Failed(serving),
+            false => State::Failed(serving.clone()),
         };
         drop(state);
         self.changed.notify_all();
+        if self.recovers() {
+            recover_now(serving);
+        }
     }
 
     /// The generation a call of `device`'s goes to: the serving one, after the recovery of a lost
@@ -910,4 +913,35 @@ pub(crate) mod hooks {
             }
         }
     }
+}
+
+/// vphone-linux: run the recovery of `lost`'s line now, on a thread of the runtime's own, where no
+/// call took it on yet, and watch it. The recovery was the next call's that needs the device
+/// (`Line::current`); where every thread of the program waits for work only the recovery ends
+/// (the command buffers of the lost generation, which it fails), none makes that call: a Duo
+/// boot whose guest was told a loss's victims completed waited so for good. A thread of the
+/// runtime's that makes the call itself recovers the line at once, or waits for the call that
+/// came first. Past 10 s with the line not recovered, every thread's stack is written
+/// (`stack_dump.rs`): a recovery that does not end shows where it is.
+fn recover_now(lost: Arc<DeviceShared>) {
+    if crate::exit_guard::closed() {
+        return;
+    }
+    let line = Arc::clone(&lost.line);
+    let before = line.lineage.recoveries.load(Ordering::Acquire);
+    let watched = Arc::clone(&line);
+    let watch = std::thread::Builder::new().name("metal2vulkan-recovery-watch".into());
+    let _ = watch.spawn(move || {
+        std::thread::sleep(Duration::from_secs(10));
+        let recovered = watched.lineage.recoveries.load(Ordering::Acquire) != before;
+        let failed = matches!(*lock(&watched.state), State::Failed(_));
+        if !recovered && !failed && !crate::exit_guard::closed() {
+            crate::stack_dump::dump("a device loss has not recovered after 10 s");
+        }
+    });
+    let run = std::thread::Builder::new().name("metal2vulkan-recovery".into());
+    let _ = run.spawn(move || {
+        let device = holds::program(lost);
+        drop(device.line().current(&device));
+    });
 }
