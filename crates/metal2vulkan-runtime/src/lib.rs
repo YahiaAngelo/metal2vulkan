@@ -28,6 +28,8 @@
 // program's crate keeps the default (`tests/consumer_auto_traits.rs`).
 #![recursion_limit = "256"]
 
+/// vphone-linux: spinning waits that say so (`spin_watch.rs`).
+mod spin_watch;
 mod address;
 mod address_map;
 mod address_pool;

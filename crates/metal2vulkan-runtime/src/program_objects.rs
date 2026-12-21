@@ -111,7 +111,11 @@ pub(crate) fn settle() {
     if HERE.with(Cell::get) != 0 {
         return;
     }
+    let mut watch = crate::spin_watch::SpinWatch::new(
+        "program_objects::settle (a queue waiter's run that found none of the program's objects held)",
+    );
     while UNHELD.load(Ordering::SeqCst) != 0 {
+        watch.turn();
         std::thread::yield_now();
     }
 }

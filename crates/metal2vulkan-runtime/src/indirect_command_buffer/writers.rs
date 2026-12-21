@@ -80,7 +80,11 @@ impl Writers {
         if self.under_way.load(Ordering::SeqCst) != 0 {
             waits_hook();
         }
+        let mut watch = crate::spin_watch::SpinWatch::new(
+            "an indirect command buffer's carry (its setters' writes without the lock)",
+        );
         while self.under_way.load(Ordering::SeqCst) != 0 {
+            watch.turn();
             std::thread::yield_now();
         }
         Some(Stopped(self))

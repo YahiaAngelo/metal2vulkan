@@ -813,7 +813,9 @@ impl Device {
     /// **When**): microseconds, as a turn holds the flag only while it stores the face.
     pub(crate) fn face_turn_wait(&self) {
         let swaps = &self.shared().face_swaps;
+        let mut watch = crate::spin_watch::SpinWatch::new("face_turn_wait (a texture's face turn)");
         while swaps.turning.load(Ordering::SeqCst) {
+            watch.turn();
             std::thread::yield_now();
         }
     }
