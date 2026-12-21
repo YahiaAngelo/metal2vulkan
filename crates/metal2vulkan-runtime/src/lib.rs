@@ -30,6 +30,8 @@
 
 /// vphone-linux: spinning waits that say so (`spin_watch.rs`).
 mod spin_watch;
+/// vphone-linux: every thread's stack, where a recovery does not end (`stack_dump.rs`).
+mod stack_dump;
 mod address;
 mod address_map;
 mod address_pool;

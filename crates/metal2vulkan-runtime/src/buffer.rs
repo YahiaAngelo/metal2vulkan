@@ -218,6 +218,9 @@ pub(super) struct HostCell {
     /// The deallocator of the pages its last detach let go of (`detach.rs`), held back until its
     /// next rebind or its release, as Metal runs it then ([`Release::hold_back`]).
     held_back: Mutex<Option<Arc<HeldBack>>>,
+    /// vphone-linux: a detach came between its device's loss and the recovery's carry of the
+    /// buffer (`detach.rs`, `lost_detach`): the carry carries it detached.
+    detach_at_carry: AtomicBool,
     /// Its read twin, where its GPU writes are dropped (`read_twin.rs`): the runtime's buffer over
     /// the same pages in place, which commands that cannot write the buffer read instead of its
     /// copy. Let go of as the buffer lies elsewhere ([`HostCell::replace`]).
@@ -739,6 +742,18 @@ impl HostCell {
         textures.push(kept);
         drop(textures);
         drop(gone);
+    }
+
+    /// vphone-linux: a detach on its lost generation, before the recovery carries it (`detach.rs`,
+    /// `lost_detach`): its pages' deallocator is held back as a detach holds it, and the carry
+    /// carries it detached (`Buffer::carry_detached`). Whether it lay in pages to let go of.
+    pub(super) fn detach_at_carry(&self) -> bool {
+        let Lying::In(pages) = self.lying() else {
+            return false;
+        };
+        self.hold_back(&pages);
+        self.detach_at_carry.store(true, Ordering::SeqCst);
+        true
     }
 
     /// A detach let go of `pages`: their deallocator is held back until the buffer's next rebind
@@ -3856,6 +3871,7 @@ impl Device {
             freed: AtomicBool::new(false),
             drops_writes,
             held_back: Mutex::new(None),
+            detach_at_carry: AtomicBool::new(false),
             read_twin: Mutex::new(None),
             twin_textures: Mutex::new(Vec::new()),
         });
@@ -5888,7 +5904,12 @@ impl Buffer {
         // made over placeholder pages of the runtime's own, then detached from them once the
         // recovery carried every object, its held-back deallocator moved over.
         let pages = match cell.lying() {
-            Lying::In(pages) if lock(&cell.held_back).is_none() => Some(pages),
+            Lying::In(pages)
+                if lock(&cell.held_back).is_none()
+                    && !cell.detach_at_carry.load(Ordering::SeqCst) =>
+            {
+                Some(pages)
+            }
             Lying::In(_) | Lying::Detached(_) => None,
             Lying::Gone(_) => return Err(Left::NoCopy),
         };
@@ -6032,7 +6053,9 @@ impl Buffer {
         };
         match (&own.owner, &own.lie) {
             (Owner::Caller, Lie::Host(cell)) => {
-                matches!(cell.lying(), Lying::Detached(_)) || lock(&cell.held_back).is_some()
+                matches!(cell.lying(), Lying::Detached(_))
+                    || lock(&cell.held_back).is_some()
+                    || cell.detach_at_carry.load(Ordering::SeqCst)
             }
             _ => false,
         }

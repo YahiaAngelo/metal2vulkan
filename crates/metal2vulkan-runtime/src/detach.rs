@@ -138,18 +138,7 @@ impl Buffer {
             }
             return Err(invalid(CALL, Problem::Rebind(RebindProblem::NotHostMemory)));
         };
-        // vphone-linux: a detach between a loss and the recovery's carry of the buffer runs on
-        // the carried buffer (`past_loss`).
-        if past_loss(|| self.generation(), None) {
-            return self.detach_backing();
-        }
-        let detached = self.generation().detach_host_pages(self, cell, None);
-        match detached {
-            Err(refused) if past_loss(|| self.generation(), Some(&refused)) => {
-                self.detach_backing()
-            }
-            detached => detached,
-        }
+        self.generation().detach_host_pages(self, cell, None)
     }
 }
 
@@ -176,33 +165,47 @@ impl Heap {
         else {
             return Err(invalid(CALL, Problem::Rebind(RebindProblem::NotHostMemory)));
         };
-        // vphone-linux: as a buffer's (`Buffer::detach_backing`).
-        if past_loss(|| self.generation(), None) {
-            return self.detach_backing();
-        }
-        let detached = self.generation().detach_host_pages(own, cell, Some(self));
-        match detached {
-            Err(refused) if past_loss(|| self.generation(), Some(&refused)) => {
-                self.detach_backing()
-            }
-            detached => detached,
-        }
+        self.generation().detach_host_pages(own, cell, Some(self))
     }
 }
 
-/// vphone-linux: whether a call on an object whose generation `generation` answers, lost and
-/// recovered past (or `refused` for that loss), waited for the recovery and the object's
-/// generation is another now: the recovery carried it, and the call runs again on it there. An
-/// object the recovery left keeps its lost generation, and its call's refusal stands.
-fn past_loss<'a>(generation: impl Fn() -> &'a Device, refused: Option<&Error>) -> bool {
-    let before = generation();
-    if refused.is_some_and(|refused| !before.lost_under(refused)) {
-        return false;
+/// vphone-linux: a detach of `buffer` (`heap`'s own where given), whose hold on its pages is
+/// `cell`, on `device`, its generation, lost. Where the line recovers past it and the recovery
+/// has not carried the buffer yet, the detach is the carry's to make: the pages' deallocator is
+/// held back as a detach holds it, and the carry carries the buffer detached and detaches it
+/// again on the next generation (`device/carry.rs`, `Redetach`), `true`. The detach neither runs
+/// nor waits for the recovery: its caller may hold what the recovery's releases take (reims-vgpu
+/// detaches under its task's locks, and a recovery run there hung for good). Where the carry
+/// took the buffer as the call came, the carried buffer is detached; else the loss's refusal.
+/// Before this, the refusal (`MadeBeforeRecovery`) reached a caller that took it as a detach,
+/// while the recovery carried the buffer attached over the old pages.
+fn lost_detach(
+    device: &Device,
+    buffer: &Buffer,
+    cell: &Arc<HostCell>,
+    heap: Option<&Heap>,
+) -> Result<bool, Error> {
+    let refusal = device.lost_refusal();
+    if crate::exit_guard::serving_completion()
+        || !device.line().recovers_past(device.shared().generation)
+    {
+        return Err(refusal);
     }
-    if !before.wait_past_loss() {
-        return false;
+    if !cell.detach_at_carry() {
+        return Err(refusal);
     }
-    !std::ptr::eq(generation().shared(), before.shared())
+    // The carry may have taken the buffer as the call came: detach the carried one.
+    let carried = match heap {
+        Some(heap) => !std::ptr::eq(heap.generation().shared(), device.shared()),
+        None => !std::ptr::eq(buffer.generation().shared(), device.shared()),
+    };
+    if carried {
+        return match heap {
+            Some(heap) => heap.detach_backing(),
+            None => buffer.detach_backing(),
+        };
+    }
+    Ok(true)
 }
 
 impl Device {
@@ -216,7 +219,7 @@ impl Device {
         heap: Option<&Heap>,
     ) -> Result<bool, Error> {
         if self.is_lost() {
-            return Err(self.lost_refusal());
+            return lost_detach(self, buffer, cell, heap);
         }
         let shared = self.shared();
         // The render encoders' calls and ends that their calls left to the device's lowering

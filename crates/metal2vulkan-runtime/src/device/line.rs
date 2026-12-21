@@ -400,6 +400,8 @@ impl Line {
                                 ),
                             )
                         });
+                        // vphone-linux: a recovery that does not end shows where each thread is.
+                        crate::stack_dump::dump("a call waited 10 s for a device recovery");
                         state = lock(&self.state);
                         continue;
                     }
@@ -764,25 +766,6 @@ impl Device {
         }
     }
 
-    /// vphone-linux: where this generation was lost and the line recovers past it, wait for the
-    /// generation serving next (`Line::current`, which runs the recovery where no call took it
-    /// on yet): whether it waited. A call on an object of this generation that came between
-    /// the loss and the recovery's carry of the object (a detach, a rebind) then runs on the
-    /// carried object, as it would have after the recovery, where it was refused
-    /// (`MadeBeforeRecovery`) and its caller took it as done, the object's state then the
-    /// caller's no more. Not on a thread command buffers' completion depends on, which never
-    /// waits for a recovery.
-    pub(crate) fn wait_past_loss(&self) -> bool {
-        if !self.is_lost() || crate::exit_guard::serving_completion() {
-            return false;
-        }
-        if !self.line().recovers_past(self.shared().generation) {
-            return false;
-        }
-        drop(self.current());
-        true
-    }
-
     /// Whether `refused`, a call's answer on this generation, is the refusal of its loss
     /// (`DeviceLost`, or `RuntimeGap::MadeBeforeRecovery` as [`lost_refusal`](Self::lost_refusal)
     /// answers it) and the line went past it: the call goes to the generation serving next
@@ -790,7 +773,7 @@ impl Device {
     /// while its own still serves is answered so, as is one of a thread command buffers'
     /// completion depends on, whose calls reach the lost generation ([`Line::current`]).
     #[cold]
-    pub(crate) fn lost_under(&self, refused: &Error) -> bool {
+    fn lost_under(&self, refused: &Error) -> bool {
         !crate::exit_guard::serving_completion()
             && self.line().recovers_past(self.shared().generation)
             && (*refused == Error::DeviceLost || *refused == self.lost_refusal())
@@ -862,6 +845,8 @@ impl Device {
                         ),
                     )
                 });
+                // vphone-linux: as a call that waits for the recovery shows them.
+                crate::stack_dump::dump("a device recovery waited 10 s for its command buffers");
             }
         }
     }
