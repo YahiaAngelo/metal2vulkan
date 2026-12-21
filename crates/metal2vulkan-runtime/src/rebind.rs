@@ -1038,6 +1038,9 @@ impl Buffer {
         keep_alive: Option<KeepAlive>,
     ) -> Result<(), Error> {
         const CALL: &str = "rebind_bytes_no_copy";
+        // vphone-linux: a rebind between a loss and the recovery's carry of the buffer waits
+        // for the carry, and rebinds the carried buffer (`Device::wait_past_loss`).
+        self.generation().wait_past_loss();
         let Some(cell) = self.host_cell() else {
             // A two-copy buffer's host copy takes the new pages, copied in whole
             // (`managed_copy.rs`).
@@ -1099,6 +1102,8 @@ impl Heap {
         keep_alive: Option<KeepAlive>,
     ) -> Result<(), Error> {
         const CALL: &str = "rebind_bytes_no_copy";
+        // vphone-linux: as a buffer's (`Buffer::rebind_bytes_no_copy`).
+        self.generation().wait_past_loss();
         let Some((own, cell)) = self
             .bytes()
             .and_then(|own| own.host_cell().map(|cell| (own, cell)))

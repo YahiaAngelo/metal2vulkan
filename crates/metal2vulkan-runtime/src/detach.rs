@@ -138,7 +138,18 @@ impl Buffer {
             }
             return Err(invalid(CALL, Problem::Rebind(RebindProblem::NotHostMemory)));
         };
-        self.generation().detach_host_pages(self, cell, None)
+        // vphone-linux: a detach between a loss and the recovery's carry of the buffer runs on
+        // the carried buffer (`past_loss`).
+        if past_loss(|| self.generation(), None) {
+            return self.detach_backing();
+        }
+        let detached = self.generation().detach_host_pages(self, cell, None);
+        match detached {
+            Err(refused) if past_loss(|| self.generation(), Some(&refused)) => {
+                self.detach_backing()
+            }
+            detached => detached,
+        }
     }
 }
 
@@ -165,8 +176,33 @@ impl Heap {
         else {
             return Err(invalid(CALL, Problem::Rebind(RebindProblem::NotHostMemory)));
         };
-        self.generation().detach_host_pages(own, cell, Some(self))
+        // vphone-linux: as a buffer's (`Buffer::detach_backing`).
+        if past_loss(|| self.generation(), None) {
+            return self.detach_backing();
+        }
+        let detached = self.generation().detach_host_pages(own, cell, Some(self));
+        match detached {
+            Err(refused) if past_loss(|| self.generation(), Some(&refused)) => {
+                self.detach_backing()
+            }
+            detached => detached,
+        }
     }
+}
+
+/// vphone-linux: whether a call on an object whose generation `generation` answers, lost and
+/// recovered past (or `refused` for that loss), waited for the recovery and the object's
+/// generation is another now: the recovery carried it, and the call runs again on it there. An
+/// object the recovery left keeps its lost generation, and its call's refusal stands.
+fn past_loss<'a>(generation: impl Fn() -> &'a Device, refused: Option<&Error>) -> bool {
+    let before = generation();
+    if refused.is_some_and(|refused| !before.lost_under(refused)) {
+        return false;
+    }
+    if !before.wait_past_loss() {
+        return false;
+    }
+    !std::ptr::eq(generation().shared(), before.shared())
 }
 
 impl Device {
