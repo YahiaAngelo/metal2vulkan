@@ -35,7 +35,7 @@ use super::fresh_pages;
 use super::generated_commands::PREPROCESS_BUFFER;
 use super::heap::{Heap, HeapType};
 use super::host_aliases::Alias;
-use super::host_memory::{HeldBack, HostParts, KeepAlive, Release};
+use super::host_memory::{HeldBack, HostMemory, HostParts, HostRelease, KeepAlive, Release};
 use super::host_ram::RamOnDevice;
 #[cfg(unix)]
 use super::host_residency::{Again, Residency};
@@ -476,6 +476,55 @@ pub(super) enum Lying {
 /// held them keeps them until it ends (`Buffer::held_parts`).
 pub(super) fn read_gone() -> ! {
     unreachable!("a carried no-copy buffer's pages read on its lost generation after its rest")
+}
+
+/// vphone-linux: the pages a detached no-copy buffer is made again over as its device recovers
+/// (`Buffer::carry_detached`): private anonymous memory of the buffer's length, rounded up to the
+/// page, unmapped as it drops (the keep-alive of the buffer's release there, which goes once
+/// their import is freed).
+struct Placeholder {
+    pointer: NonNull<u8>,
+    length: u64,
+}
+
+// SAFETY: the pointer names memory this process mapped for the placeholder alone; it is only
+// unmapped, once, as the placeholder drops.
+unsafe impl Send for Placeholder {}
+
+impl Placeholder {
+    /// `length` bytes of new pages; `None` where the host maps none.
+    fn new(length: u64) -> Option<Placeholder> {
+        let page = 1u64 << 12;
+        let length = length.max(1).checked_next_multiple_of(page)?;
+        let size = usize::try_from(length).ok()?;
+        // SAFETY: a new private anonymous mapping, which overlaps nothing of the process's.
+        let at = unsafe {
+            libc::mmap(
+                std::ptr::null_mut(),
+                size,
+                libc::PROT_READ | libc::PROT_WRITE,
+                libc::MAP_PRIVATE | libc::MAP_ANONYMOUS,
+                -1,
+                0,
+            )
+        };
+        if at == libc::MAP_FAILED {
+            return None;
+        }
+        Some(Placeholder {
+            pointer: NonNull::new(at.cast())?,
+            length,
+        })
+    }
+}
+
+impl Drop for Placeholder {
+    fn drop(&mut self) {
+        if let Ok(size) = usize::try_from(self.length) {
+            // SAFETY: the mapping `new` made, unmapped once, its import freed.
+            unsafe { libc::munmap(self.pointer.as_ptr().cast(), size) };
+        }
+    }
 }
 
 /// What a detached no-copy buffer's commands take of it while it is detached (`detach.rs`): the
@@ -5498,7 +5547,7 @@ impl Buffer {
     /// generation's command buffers may record. Left the lost generation's, refused where it meets
     /// the next (`RuntimeGap::MadeBeforeRecovery`): a buffer of pooled host-visible memory the
     /// device allocated, whose `contents` pointer is its block's mapping (or a `Managed` buffer's
-    /// host copy's), a detached no-copy buffer, a heap's (its heap's carry carries it,
+    /// host copy's), a heap's (its heap's carry carries it,
     /// `Heap::carry`), one over the caller's `VkBuffer`, a `Shared` or `Managed` one in exportable
     /// memory or one in an opaque descriptor's dedicated allocation, and one whose making there
     /// fails.
@@ -5819,9 +5868,9 @@ impl Buffer {
     /// of a guest RAM the device uses, a copy, a read-only view), the caller's gate and resolver
     /// asked again there, its `contents` pointer and bytes as they are. Its deallocator and
     /// keep-alive wait for its release, or next rebind, there and for the import on each
-    /// generation to be freed ([`Release::carry_on`]). Left the lost generation's: a buffer
-    /// detached, or whose last detach's deallocator waits for its next rebind (a detach is not
-    /// carried), and one whose making there fails.
+    /// generation to be freed ([`Release::carry_on`]). A buffer detached, or whose last detach's
+    /// deallocator waits for its next rebind, is carried detached ([`Buffer::carry_detached`],
+    /// vphone-linux). Left the lost generation's: one whose making there fails.
     fn carry_no_copy(
         &self,
         last: &Arc<BufferShared>,
@@ -5834,10 +5883,18 @@ impl Buffer {
             true => "new_heap_with_bytes_no_copy",
             false => "new_buffer_with_bytes_no_copy",
         };
-        if lock(&cell.held_back).is_some() {
-            return Err(Left::NoCopy);
-        }
-        let pages = cell.current().ok_or(Left::NoCopy)?;
+        // vphone-linux: a detached buffer (or one whose last detach's deallocator waits for its
+        // next rebind) is carried too, detached again there (`device/carry.rs`'s `redetach`):
+        // made over placeholder pages of the runtime's own, then detached from them once the
+        // recovery carried every object, its held-back deallocator moved over.
+        let pages = match cell.lying() {
+            Lying::In(pages) if lock(&cell.held_back).is_none() => Some(pages),
+            Lying::In(_) | Lying::Detached(_) => None,
+            Lying::Gone(_) => return Err(Left::NoCopy),
+        };
+        let Some(pages) = pages else {
+            return self.carry_detached(last, own, cell, to, of_heap);
+        };
         let parts = pages.made_of().cloned().ok_or(Left::NoCopy)?;
         let pointer = parts.pointer;
         let naming = Naming::Carried {
@@ -5888,6 +5945,97 @@ impl Buffer {
             let _kept = to.visible(self.clone());
         }
         Ok(Contents::Kept)
+    }
+
+    /// vphone-linux: [`Buffer::carry_no_copy`] of a no-copy buffer (or a no-copy heap's own
+    /// buffer, `of_heap`) detached as its device recovers: made again on `to` over placeholder
+    /// pages of the runtime's own (anonymous private memory of its length, unmapped once their
+    /// import is freed), with its identity, address and range token, and queued to be detached
+    /// from them again once the recovery carried every object (`device/carry.rs`'s
+    /// `redetach`; a heap's own buffer is detached by its heap's carry, `Heap::carry`). The
+    /// deallocator its last detach held back moves to it, to run at its next rebind or its
+    /// release there, as it would have. Left the lost generation's where the placeholder or the
+    /// making fails.
+    fn carry_detached(
+        &self,
+        last: &Arc<BufferShared>,
+        own: &OwnBytes,
+        cell: &Arc<HostCell>,
+        to: &Device,
+        of_heap: bool,
+    ) -> Result<Contents, Left> {
+        let call = match of_heap {
+            true => "new_heap_with_bytes_no_copy",
+            false => "new_buffer_with_bytes_no_copy",
+        };
+        let placeholder = Placeholder::new(last.length).ok_or(Left::Failed)?;
+        let pointer = placeholder.pointer;
+        let length = placeholder.length;
+        let release = HostRelease::new(None, Some(Box::new(placeholder))).of(pointer, length);
+        // SAFETY: the placeholder's pages are private anonymous memory of this process, mapped
+        // readable and writable until the release's keep-alive goes, once their import is freed.
+        let parts = unsafe { HostMemory::new(pointer).assume_writable() }.into_parts();
+        let naming = Naming::Carried {
+            object_id: last.object_id,
+            identity: own.identity,
+            attributes: last.attributes.carried(),
+        };
+        let at = Place::Shared {
+            address: last.address,
+            held: own.reserved,
+        };
+        let made = (call, last.length, last.options, at);
+        // SAFETY: the placeholder's contract, above.
+        let carried = unsafe {
+            to.buffer_over_host_parts(made, parts, release, of_heap, cell.drops_writes(), naming)
+        }
+        .map_err(|_| Left::Failed)?;
+        let (Bytes::Own(carried_own), Some(carried_cell)) =
+            (&carried.0.bytes, carried.host_cell().cloned())
+        else {
+            return Err(Left::Failed);
+        };
+        // The deallocator the last detach held back waits for the next rebind there.
+        let held = lock(&cell.held_back).take();
+        *lock(&carried_cell.held_back) = held;
+        own.range_token.hand_to(&carried_own.range_token);
+        let unobserved = last.padding_unobserved.load(Ordering::Acquire);
+        carried
+            .0
+            .padding_unobserved
+            .store(unobserved, Ordering::Release);
+        let from = last.device.shared();
+        let lost = LostHost {
+            cell: Arc::clone(cell),
+            buffer: Arc::downgrade(last),
+        };
+        let _set = last.next.set(carried.clone());
+        last.carried.store(true, Ordering::Release);
+        from.carry.lost(from, Box::new(lost));
+        if !of_heap {
+            crate::device::carry::redetach_buffer(carried.clone());
+            let _kept = to.visible(self.clone());
+        }
+        Ok(Contents::Kept)
+    }
+
+    /// vphone-linux: whether the buffer is a no-copy buffer (or a no-copy heap's own buffer)
+    /// that lies in no pages, detached (`detach.rs`), or whose last detach's deallocator waits
+    /// for its next rebind.
+    pub(crate) fn detached_no_copy(&self) -> bool {
+        let mut last = &self.0;
+        while let Some(next) = last.next.get() {
+            last = &next.0;
+        }
+        let Bytes::Own(own) = &last.bytes else {
+            return false;
+        };
+        match (&own.owner, &own.lie) {
+            (Owner::Caller, Lie::Host(cell)) => {
+                matches!(cell.lying(), Lying::Detached(_)) || lock(&cell.held_back).is_some()
+            }
+            _ => false,
+        }
     }
 
     /// Whether the buffer's parts on the generation it was made on went, carried from there

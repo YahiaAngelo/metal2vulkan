@@ -94,11 +94,10 @@
 //!   runtime's own pages for it: it imports no host pointer, its check found that a held import
 //!   costs its submissions, its check of fresh pages refused what a texture over such a buffer
 //!   takes, one of them has not answered, or no memory type of the buffer's class takes such
-//!   pages; and a `Managed` buffer's host copy without unified memory); a detached no-copy
-//!   buffer, or one whose last detach's deallocator waits for its next rebind; a `Shared` heap,
+//!   pages; and a `Managed` buffer's host copy without unified memory); a `Shared` heap,
 //!   whose bytes are such pooled memory (a heap's own buffer lies where its textures can, never
-//!   in the runtime's own pages), a detached heap over the caller's memory and a sparse heap,
-//!   each with the buffers and textures placed in it; a texture over the
+//!   in the runtime's own pages) and a sparse heap, each with the buffers and textures placed in
+//!   it; a texture over the
 //!   caller's `VkImage`, a sparse or shareable texture, one over a buffer left, and a view of
 //!   each (`texture/carry.rs`); a buffer over the caller's
 //!   `VkBuffer`, an object of the lost `VkDevice` that only the caller can make again on the
@@ -111,6 +110,14 @@
 //!   stays the lost generation's (`function_table/carry.rs`). The recovery's notice counts the
 //!   buffers, heaps, textures and events it carried and left by kind
 //!   (`Degradation::DeviceRecovered`): a heap's buffers with their heap.
+//! - **Detached no-copy buffers and heaps** (vphone-linux): one detached as its device recovers,
+//!   or whose last detach's deallocator waits for its next rebind, is carried too, made again
+//!   over placeholder pages of the runtime's own at its Metal address and with its identity
+//!   (`Buffer::carry_detached`), the textures over it and the buffers and textures placed in it
+//!   carried with it, then detached from the placeholder again once the recovery carried every
+//!   object (`Redetach`), so it lies in no pages there, its commands take the stand-in, and its
+//!   held-back deallocator runs at its next rebind there, as it would have. The notice counts
+//!   them.
 //! - **Each generation's work reaches its own parts** (`NoticesFor::generation`). A command buffer of the
 //!   lost generation may still record once the recovery carried its objects: an encoder a
 //!   program's thread opened before the loss, a render encoder's end on the lowering thread.
@@ -700,6 +707,10 @@ pub(crate) struct Carried {
     indirect_command_buffers: (u64, u64, u64),
     /// The visible function tables carried, and those left the lost generation's.
     function_tables: (u64, u64),
+    /// vphone-linux: the no-copy buffers and heaps carried detached and detached again there,
+    /// and those whose detach there failed, left over their placeholder pages (`redetach`).
+    redetached: u64,
+    redetach_failed: u64,
 }
 
 impl Carried {
@@ -827,10 +838,20 @@ impl Carried {
             0 => String::new(),
             carried => format!(", and {carried} visible function tables with their entries"),
         };
+        let detached = match (self.redetached, self.redetach_failed) {
+            (0, 0) => String::new(),
+            (again, 0) => {
+                format!(", {again} of them detached no-copy buffers or heaps, detached again")
+            }
+            (again, failed) => format!(
+                ", {again} of them detached no-copy buffers or heaps, detached again, and {failed} \
+                 whose detach there failed, over placeholder pages until their next rebind"
+            ),
+        };
         format!(
             "it carried {} events, {ram}{} buffers with their contents and {lost} `Private` \
              buffers ({lost_bytes} bytes) whose contents were lost (they read zero){heaps}\
-             {host_heaps}{textures}{states}{samplers}{icbs}{tables}; left refused \
+             {host_heaps}{textures}{states}{samplers}{icbs}{tables}{detached}; left refused \
              (`MadeBeforeRecovery`): \
              {left}",
             self.events, self.kept
@@ -927,6 +948,49 @@ impl Carried {
     }
 }
 
+/// vphone-linux: a no-copy buffer or heap a recovery carried while it was detached, made again
+/// over placeholder pages (`Buffer::carry_detached`), to detach again once every object is
+/// carried (textures over it, and placed in a heap, among them), so it lies in no pages there,
+/// as it did on the lost generation, and its commands take the device's stand-in.
+enum Redetach {
+    Buffer(crate::Buffer),
+    Heap(crate::heap::Heap),
+}
+
+thread_local! {
+    /// The objects [`Device::carry_to`] detaches again as it ends, on the recovering thread.
+    static REDETACH: std::cell::RefCell<Vec<Redetach>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// Queue `buffer`, carried detached, to be detached again as the recovery ends ([`Redetach`]).
+pub(crate) fn redetach_buffer(buffer: crate::Buffer) {
+    REDETACH.with(|r| r.borrow_mut().push(Redetach::Buffer(buffer)));
+}
+
+/// Queue `heap`, carried detached, to be detached again as the recovery ends ([`Redetach`]).
+pub(crate) fn redetach_heap(heap: crate::heap::Heap) {
+    REDETACH.with(|r| r.borrow_mut().push(Redetach::Heap(heap)));
+}
+
+/// Detach again every object queued ([`Redetach`]); one whose detach fails or is refused stays
+/// over its placeholder pages, which the next rebind replaces. How many were detached, and how
+/// many stayed.
+fn redetach() -> (u64, u64) {
+    let queued = REDETACH.with(|r| std::mem::take(&mut *r.borrow_mut()));
+    let mut counts = (0, 0);
+    for object in queued {
+        let detached = match &object {
+            Redetach::Buffer(buffer) => buffer.detach_backing(),
+            Redetach::Heap(heap) => heap.detach_backing(),
+        };
+        match detached {
+            Ok(true) => counts.0 += 1,
+            _ => counts.1 += 1,
+        }
+    }
+    counts
+}
+
 impl Device {
     /// Carry this generation's live events, buffers and heaps, lost, to `next`, the generation
     /// its recovery made, before `next` serves (the module docs): what was carried and left, for
@@ -1002,6 +1066,10 @@ impl Device {
         for table in &function_tables {
             carried.function_table(table.carry(next));
         }
+        // vphone-linux: the objects carried detached lie in no pages again (`Redetach`).
+        let (redetached, stayed) = redetach();
+        carried.redetached = redetached;
+        carried.redetach_failed = stayed;
         carried
     }
 

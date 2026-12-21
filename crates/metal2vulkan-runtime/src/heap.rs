@@ -46,7 +46,8 @@
 //! - **A recovery.** A device's recovery from the loss of its `VkDevice` carries a `Private` heap
 //!   to the new one, with the buffers and textures placed in it, its bytes reading zero there, and
 //!   a heap over the caller's memory, made again over the same pages with what is placed in it,
-//!   its bytes as they are; a `Shared`, a sparse and a detached no-copy heap stay the lost one's,
+//!   its bytes as they are; a `Shared` and a sparse heap stay the lost one's (a detached no-copy heap is carried
+//!   and detached again there, vphone-linux),
 //!   with what is placed in them ([`Heap::carry`], `device/carry.rs`).
 //! - **The largest heap.** One allocation of the device, at most `maxMemoryAllocationSize` (a
 //!   larger heap answers out of device memory, as Metal answers nil for a heap too large), and one
@@ -1269,8 +1270,9 @@ impl Heap {
     /// caller's pages, or lost) and the buffers placed in it carried with them; `None` where it
     /// was carried there already; or why the heap is left the lost generation's, with its
     /// buffers: a `Shared` heap's bytes are pooled host-visible memory, whose mapping its
-    /// buffers' `contents` pointers are; a detached heap over the caller's memory and a sparse
-    /// heap are not carried; or its making there failed.
+    /// buffers' `contents` pointers are; a sparse heap is not carried; or its making there
+    /// failed. A detached heap over the caller's memory is carried over placeholder pages and
+    /// detached again once the recovery carried every object (vphone-linux, `device/carry.rs`).
     pub(crate) fn carry(&self, to: &Device) -> Result<Option<(Contents, u64)>, HeapLeft> {
         let bytes = match &self.0.storage {
             HeapStorage::Bytes(bytes) => bytes,
@@ -1280,7 +1282,14 @@ impl Heap {
             // Carried already, by its maker.
             return Ok(None);
         }
+        // vphone-linux: a heap over the caller's memory detached as its device recovers is
+        // carried over placeholder pages, and detached again once every object is carried, the
+        // textures placed in it among them (`device/carry.rs`'s `redetach`).
+        let detached = bytes.detached_no_copy();
         let contents = bytes.carry_heap_bytes(to).map_err(HeapLeft::of)?;
+        if detached {
+            crate::device::carry::redetach_heap(self.clone());
+        }
         to.shared().heap_keys.register(
             bytes.identity().key,
             Arc::downgrade(&self.0),
