@@ -939,9 +939,63 @@ fn recover_now(lost: Arc<DeviceShared>) {
             crate::stack_dump::dump("a device loss has not recovered after 10 s");
         }
     });
+    *lock(&PENDING.0) += 1;
+    UNDER_WAY.fetch_add(1, Ordering::SeqCst);
     let run = std::thread::Builder::new().name("metal2vulkan-recovery".into());
-    let _ = run.spawn(move || {
+    let spawned = run.spawn(move || {
         let device = holds::program(lost);
         drop(device.line().current(&device));
+        drop(device);
+        recovery_ended();
     });
+    if spawned.is_err() {
+        recovery_ended();
+    }
+}
+
+/// vphone-linux: the recoveries [`recover_now`] runs that have not ended, and their end's
+/// signal.
+static PENDING: (Mutex<u64>, Condvar) = (Mutex::new(0), Condvar::new());
+
+/// [`PENDING`]'s count, read with no lock where none is under way.
+static UNDER_WAY: AtomicU64 = AtomicU64::new(0);
+
+/// One of [`recover_now`]'s recoveries ended (made the new `VkDevice`, failed, or found another
+/// call's recovery ended).
+fn recovery_ended() {
+    let mut pending = lock(&PENDING.0);
+    *pending = pending.saturating_sub(1);
+    UNDER_WAY.store(*pending, Ordering::SeqCst);
+    drop(pending);
+    PENDING.1.notify_all();
+}
+
+/// vphone-linux: wait, at most `bound`, for the device recoveries under way in the process to
+/// end (a runtime extension): whether none is under way now. A program's call made between a
+/// device's loss and the recovery's carry of the object it names is refused
+/// (`RuntimeGap::MadeBeforeRecovery`), though the recovery carries the object a moment later; a
+/// call that waits here first reaches the carried object. The recovery runs on a thread of the
+/// runtime's own and needs nothing of the caller's but what the program's releases take, so the
+/// wait is bounded: a caller holding what a release takes waits out `bound`, then makes its call
+/// as before. The runtime's own threads (a completion handler's among them, which the recovery
+/// waits for) never wait. Without a recovery under way it reads one atomic and returns.
+pub fn wait_for_recoveries(bound: Duration) -> bool {
+    if UNDER_WAY.load(Ordering::Relaxed) == 0 {
+        return true;
+    }
+    let pending = lock(&PENDING.0);
+    if *pending == 0 {
+        return true;
+    }
+    let runtime_thread = std::thread::current()
+        .name()
+        .is_some_and(|name| name.starts_with("metal2vulkan"));
+    if runtime_thread || crate::exit_guard::serving_completion() {
+        return false;
+    }
+    let (pending, _) = PENDING
+        .1
+        .wait_timeout_while(pending, bound, |pending| *pending != 0)
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    *pending == 0
 }

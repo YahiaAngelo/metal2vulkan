@@ -113,6 +113,8 @@ mod families;
 pub use execution::{ExecutedPipeline, Execution};
 mod exit_guard;
 pub use exit_guard::{process_exiting, program_instance_made};
+/// vphone-linux: wait for the device recoveries under way (`device/line.rs`).
+pub use device::line::wait_for_recoveries;
 #[doc(hidden)]
 pub use exit_guard::{registrations as exit_registrations, Registrations as ExitRegistrations};
 mod executed_commands;
