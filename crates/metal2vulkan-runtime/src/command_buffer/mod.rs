@@ -3304,6 +3304,22 @@ impl CommandBuffer {
     /// becomes at least `value`. Refused while an encoder is open (Metal asserts), after commit,
     /// after an abandoned encoder, and for another device's event.
     pub fn encode_signal_event(&self, event: EventRef<'_>, value: u64) -> Result<(), Error> {
+        // vphone-linux: on a command buffer of a lost generation, the event carried past it
+        // (`victim_event`), the signal is set as the buffer fails as a victim, with its
+        // scheduled signals, as a victim's signals fire on Metal.
+        let shared = event.shared();
+        if !shared.device().same(&self.0.device) {
+            let refused = shared.device().foreign("encode_signal_event", &self.0.device);
+            if self.victim_event(&refused) {
+                self.settle_end();
+                let mut state = self.state();
+                if let Some(problem) = state.refusal() {
+                    return Err(invalid("encode_signal_event", problem));
+                }
+                state.scheduled_signals.push((Arc::clone(shared), value));
+                return Ok(());
+            }
+        }
         self.event_command("encode_signal_event", event, |batches, event| {
             batches.signal(event, value);
         })
@@ -3333,7 +3349,12 @@ impl CommandBuffer {
         let event = EventRef::Shared(event);
         let event = event.shared();
         if !event.device().same(&self.0.device) {
-            return Err(event.device().foreign(CALL, &self.0.device));
+            let refused = event.device().foreign(CALL, &self.0.device);
+            // vphone-linux: an event carried past this command buffer's lost generation
+            // (`victim_event`): set as the buffer fails as a victim, as it would have been.
+            if !self.victim_event(&refused) {
+                return Err(refused);
+            }
         }
         self.settle_end();
         let mut state = self.state();
@@ -3444,7 +3465,19 @@ impl CommandBuffer {
     ) -> Result<(), Error> {
         let event = event.shared();
         if !event.device().same(&self.0.device) {
-            return Err(event.device().foreign(call, &self.0.device));
+            let refused = event.device().foreign(call, &self.0.device);
+            if !self.victim_event(&refused) {
+                return Err(refused);
+            }
+            // vphone-linux: a command buffer of a lost generation, the event carried past it
+            // (`victim_event`): it runs nothing, so its wait waits for nothing (a signal is
+            // `encode_signal_event`'s).
+            self.settle_end();
+            let state = self.state();
+            if let Some(problem) = state.refusal() {
+                return Err(invalid(call, problem));
+            }
+            return Ok(());
         }
         self.settle_end();
         let mut state = self.state();
@@ -3453,6 +3486,17 @@ impl CommandBuffer {
         }
         add(&mut state.batches, Arc::clone(event));
         Ok(())
+    }
+
+    /// vphone-linux: whether `refused`, an event command's refusal for an event of another
+    /// generation of this command buffer's device, comes of this command buffer's generation
+    /// being lost while the event was carried to the next (`MadeBeforeRecovery`): the command
+    /// buffer, made before the loss, fails as the recovery's victim, and the call is taken (a
+    /// command buffer reims-vgpu's FIFO made as the loss came, whose scheduled signal orders the
+    /// next exec, was refused so and faulted the guest's FIFO).
+    fn victim_event(&self, refused: &Error) -> bool {
+        self.0.device.is_lost()
+            && *refused == Error::NotImplemented(super::error::RuntimeGap::MadeBeforeRecovery)
     }
 
     /// `addCompletedHandler:`: call `handler` once the command buffer completed or failed, on one
