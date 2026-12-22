@@ -1705,6 +1705,12 @@ pub(crate) fn enable_set(description: &DeviceDescription, options: &DeviceOption
     }
     set.extensions
         .retain(|extension| !options.withheld_extensions.contains(extension));
+    // vphone-linux: `M2V_NO_HOST_POINTER_IMPORT=1` withholds `VK_EXT_external_memory_host`, as a
+    // device that imports dma-bufs alone (Honeykrisp/Asahi) lacks it: no-copy objects take the
+    // dma-buf route on a device that has both (an x86 NVIDIA host).
+    if std::env::var_os("M2V_NO_HOST_POINTER_IMPORT").is_some_and(|v| v == "1") {
+        set.extensions.remove(&host_memory);
+    }
     set
 }
 
