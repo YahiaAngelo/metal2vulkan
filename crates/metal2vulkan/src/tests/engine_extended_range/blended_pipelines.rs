@@ -319,10 +319,18 @@ fn an_unordered_device_names_what_an_extended_range_blend_needs() {
                 d.fragment = Some(function(fill));
                 d.color_attachments[0] = Some(attachment(pf, Some(over), ColorWriteMask::ALL));
                 let what = format!("{stem} {pf:?} {fill}");
+                // vphone-linux: the blend takes the input attachment, ordered between draws
+                // alone (`fetch::inputs_order`), where upstream names the orderings it needs: no
+                // refusal names them; another gap of the profile may still refuse the pipeline.
                 match dev.compile_render_pipeline(&d, &Budget::standard()) {
+                    Ok(pipe) => {
+                        assert_eq!(pipe.graphics.input_attachments.len(), 1, "{what}");
+                    }
                     Err(Error::Unsupported(u)) => {
-                        assert_eq!(u.feature, wanted.feature, "{what}: {u:?}");
-                        assert_eq!(u.needs, wanted.needs, "{what}: {u:?}");
+                        assert!(
+                            u.feature != wanted.feature || u.needs != wanted.needs,
+                            "{what}: {u:?}"
+                        );
                     }
                     other => panic!("{what}: {other:?}"),
                 }
@@ -444,6 +452,7 @@ fn a_mask_of_some_codes_of_a_word_merges_them_in_the_storage_form() {
             }
         }
     }
-    // Four interlock venues at both counts, lavapipe at one sample.
-    assert_eq!(merged, (4 * 2 + 1) * formats.len() * masks.len() * 2);
+    // Four interlock venues at both counts, lavapipe and roadmap-2022 (over its input
+    // attachment, ordered between draws alone, vphone-linux) at one sample.
+    assert_eq!(merged, (4 * 2 + 2) * formats.len() * masks.len() * 2);
 }

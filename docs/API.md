@@ -4320,6 +4320,13 @@ bound.
   such pixel holds the result of some order of the draw's fragments there. A raster order group
   on the color input, or on a color output of an attachment the function reads, takes the same
   form.
+- `metal2vulkan-degrade-unordered-raster-order-groups` (precision).
+  `PrecisionNote::UnorderedRasterOrderGroups`: A fragment function names a raster order group on
+  something other than a color read (a buffer, a texture, an imageblock-free member) on a device
+  with no fragment interlock (Honeykrisp on Apple's M1 and M2; vphone-linux). Its body runs outside
+  any critical section: the accesses in the group of overlapping fragments of one draw run in no
+  order, where Metal orders them in primitive order; those of different draws keep the order the
+  render pass gives them. Exact for a draw whose primitives do not overlap at a pixel.
 - `metal2vulkan-degrade-fp8-value` (precision). `PrecisionNote::Fp8Value`: An 8-bit float converts
   to an integer from the format's documented value with Metal's saturating float-to-integer rule,
   where Metal's device here answers otherwise: Metal on Apple M3 compiles these reads but extends

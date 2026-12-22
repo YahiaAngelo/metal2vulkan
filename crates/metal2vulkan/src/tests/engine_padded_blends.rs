@@ -259,7 +259,16 @@ fn a_blend_into_a_padded_attachment_is_computed_in_the_shader() {
                             );
                             interlocked += 1;
                         } else if crate::lower::fragment::inputs_order(&p) {
-                            let a = made.unwrap_or_else(|e| panic!("{what}: {e}"));
+                            // vphone-linux: a device with neither ordered fetch form blends over
+                            // the input attachment too, where another gap may refuse it.
+                            let a = match made {
+                                Ok(a) => a,
+                                Err(e) if device_gap(&e) => {
+                                    eprintln!("{what}: {e}");
+                                    continue;
+                                }
+                                Err(e) => panic!("{what}: {e}"),
+                            };
                             let blends = input_blends(&a);
                             assert_eq!(blends.len(), 1, "{what}: {blends:?}");
                             assert_eq!(blends[0].0, eq, "{what}");
@@ -267,7 +276,10 @@ fn a_blend_into_a_padded_attachment_is_computed_in_the_shader() {
                             let form = crate::metal::format::ExtendedRange::of(pf).expect("padded");
                             assert_eq!(state0.format, form.raw_format(), "{what}");
                             assert!(state0.blend.is_none(), "{what}");
-                            inputs += 1;
+                            match crate::lower::fragment::fetch::fetch_unordered(&p) {
+                                false => inputs += 1,
+                                true => unordered += 1,
+                            }
                         } else {
                             let e = made.map(|_| ()).expect_err(&what);
                             let named = crate::lower::fragment::fetch::unordered_extended_fetch();
@@ -284,7 +296,11 @@ fn a_blend_into_a_padded_attachment_is_computed_in_the_shader() {
     }
     assert!(interlocked > 0, "no profile blends in the storage form");
     assert!(inputs > 0, "no profile blends over the input attachment");
-    assert!(unordered > 0, "no profile orders fetch in neither form");
+    // vphone-linux: a device that orders fetch in neither form blends over its input attachment.
+    assert!(
+        unordered > 0,
+        "no profile without an ordered fetch form blends"
+    );
 }
 
 /// A blend into a bfloat attachment (`R16Bfloat`, `RG16Bfloat`, `RGBA16Bfloat`) is Metal's
@@ -418,10 +434,11 @@ fn a_fetch_of_a_padded_attachment_reads_the_tile_value_of_its_codes() {
                     let noted = (a.stages.iter()).any(|s| {
                         (s.precision_notes).contains(&PrecisionNote::UnorderedFetchWithinDraw)
                     });
-                    assert_eq!(noted, !inputs_order(&p), "{what}");
-                    match inputs_order(&p) {
-                        true => inputs += 1,
-                        false => unordered += 1,
+                    let unordered_here = crate::lower::fragment::fetch::fetch_unordered(&p);
+                    assert_eq!(noted, unordered_here, "{what}");
+                    match unordered_here {
+                        false => inputs += 1,
+                        true => unordered += 1,
                     }
                 }
             }

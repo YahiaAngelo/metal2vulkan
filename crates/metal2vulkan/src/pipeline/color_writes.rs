@@ -680,7 +680,9 @@ pub(crate) fn wanted_alpha_in_red(
 /// (`lower::fragment`'s `input_blend`). A device that orders fetch in neither form refuses the
 /// pipeline (`fetch::unordered_extended_fetch`, at link).
 pub(crate) fn shader_rotated_blend(c: &ColorAttachmentDescriptor, p: &DeviceProfile) -> bool {
-    rotated_blend_in_shader(c, p) && !crate::lower::fragment::fetch::fetch_unordered(p)
+    // vphone-linux: a device that orders fetch in neither form blends over the input attachment
+    // too (`fetch::inputs_order`).
+    rotated_blend_in_shader(c, p)
 }
 
 /// Whether the blend of color attachment `c` of a render pipeline on `p` is one the fragment

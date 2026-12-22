@@ -499,16 +499,11 @@ pub fn graphics_state(
                         // the orderings the merge needs.
                         (Some(form), None) => {
                             extended_write_mask(form, descriptor_mask).map_err(|e| {
-                                let unordered = crate::lower::fragment::fetch::fetch_unordered(p);
-                                match (color_writes::merged_extended(a), unordered) {
-                                    (true, true) => {
-                                        crate::lower::fragment::fetch::unordered_extended_fetch()
-                                            .into()
-                                    }
-                                    (true, false) => {
-                                        Error::NeedsInput(RuntimeInput::FramebufferFetch)
-                                    }
-                                    (false, _) => e,
+                                // vphone-linux: a device that orders fetch in neither form
+                                // merges over the input attachment too (`fetch::inputs_order`).
+                                match color_writes::merged_extended(a) {
+                                    true => Error::NeedsInput(RuntimeInput::FramebufferFetch),
+                                    false => e,
                                 }
                             })?
                         }

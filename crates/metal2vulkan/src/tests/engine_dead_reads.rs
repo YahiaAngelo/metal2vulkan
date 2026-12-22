@@ -211,12 +211,15 @@ fn a_raster_order_group_on_an_input_dead_after_specialization_takes_no_interlock
             // between draws there.
             (false, Ok(p)) if unordered(dev) => {
                 assert!(!interlocks(fragment(&p)), "{what}: interlocked");
-                assert_eq!(p.graphics.input_attachments.len(), 1, "{what}");
-                let noted = (p.stages.iter()).any(|m| {
-                    m.precision_notes
-                        .contains(&PrecisionNote::UnorderedFetchWithinDraw)
-                });
-                assert!(noted, "{what}: not noted");
+                // A group on a color read orders that read alone; a group on anything else runs
+                // unordered within a draw (vphone-linux, `PrecisionNote::UnorderedRasterOrderGroups`).
+                let note = match p.graphics.input_attachments.len() {
+                    1 => PrecisionNote::UnorderedFetchWithinDraw,
+                    0 => PrecisionNote::UnorderedRasterOrderGroups,
+                    n => panic!("{what}: {n} input attachments"),
+                };
+                let noted = (p.stages.iter()).any(|m| m.precision_notes.contains(&note));
+                assert!(noted, "{what}: not noted {note:?}");
                 validate(&p, dev, &what);
             }
             // What the device lacks: the interlock, or a fetch form for a color read.

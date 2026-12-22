@@ -508,6 +508,7 @@ pub(super) fn plan(cx: &mut SelectCx<'_>) -> Result<(), Error> {
             return Err(refused(color));
         }
         cx.descriptors.input_attachments = cx.descriptors.input_attachments.saturating_add(1);
+        super::fetch::note_unordered(cx);
         cx.facts.insert(RuntimeFact::FramebufferFetch { color });
         if reads_float(channels) {
             cx.precision.insert(PrecisionNote::DeviceColorConversion);

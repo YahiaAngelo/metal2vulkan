@@ -505,15 +505,28 @@ fn framebuffer_fetch_reads_in_an_ordered_form_where_the_device_has_one() {
             // A color input in a raster order group needs the interlock where rasterization-order
             // access orders the read; with neither ordered form the group orders the read alone
             // (below).
+            // vphone-linux: with no interlock at all the group runs unordered within a draw,
+            // noted (`PrecisionNote::UnorderedRasterOrderGroups`); with the sample interlock alone
+            // it is refused.
             if entry == "fetch_ordered"
                 && !frag.pixel_interlock
                 && frag.rasterization_order_color_access
             {
-                assert_eq!(
-                    refusal(&bc, entry, &strict),
-                    (Feature::RasterOrderGroups, pixel_interlock()),
-                    "{stem}"
-                );
+                if frag.sample_interlock {
+                    assert_eq!(
+                        refusal(&bc, entry, &strict),
+                        (Feature::RasterOrderGroups, pixel_interlock()),
+                        "{stem}"
+                    );
+                } else {
+                    let a = compile_with(&bc, entry, &strict, &fetch_state(colors, formats, false))
+                        .unwrap_or_else(|e| panic!("{entry} on {stem}: {e}"));
+                    assert!(
+                        a.precision
+                            .contains(&PrecisionNote::UnorderedRasterOrderGroups),
+                        "{entry} on {stem}"
+                    );
+                }
                 continue;
             }
             let clean = fetch_state(colors, formats, false);
@@ -4769,8 +4782,15 @@ fn raster_order_groups_run_the_body_inside_the_interlock() {
         let f = p.fields();
         for entry in entries {
             if !f.fragment.pixel_interlock {
+                // vphone-linux: with no interlock at all the body runs unordered within a draw,
+                // noted (`PrecisionNote::UnorderedRasterOrderGroups`).
                 match compile(&bc, entry, &p) {
-                    Err(Error::Unsupported(_)) => {}
+                    Ok(a) if !f.fragment.sample_interlock => assert!(
+                        a.precision
+                            .contains(&PrecisionNote::UnorderedRasterOrderGroups),
+                        "{entry} on {stem}: not noted"
+                    ),
+                    Err(Error::Unsupported(_) | Error::NeedsInput(_)) => {}
                     other => panic!("{entry} on {stem}: {:?}", other.map(|_| ())),
                 }
                 continue;

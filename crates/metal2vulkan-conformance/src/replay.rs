@@ -540,6 +540,7 @@ pub const NATIVE_NOTES: &[metal2vulkan_runtime::Degradation] = {
         D::ExtendedRangeBlendSource,
         D::ExtendedRangeFloatBlendSource,
         D::NativeFloat8,
+        D::UnorderedRasterOrderGroups,
         D::NativeLogicOperation,
         D::DeviceRoundedResolve,
         D::DeviceAlphaCoverage,

@@ -2865,6 +2865,11 @@ degradations! {
         /// device's, where Metal reads `0x7FC00000`. Not bounded: a NaN in a sum makes the sum a
         /// NaN.
         NativeFloat8 = "native-float8";
+        /// vphone-linux: a fragment function names a raster order group on a device with no
+        /// fragment interlock: the group's accesses of overlapping fragments of one draw run in
+        /// no order, where Metal orders them in primitive order. Exact for a draw whose
+        /// primitives do not overlap at a pixel.
+        UnorderedRasterOrderGroups = "unordered-raster-order-groups";
     }
 }
 

@@ -1684,6 +1684,21 @@ pub(crate) fn enable_set(description: &DeviceDescription, options: &DeviceOption
     let mut set = description.recommended_enables(&options.policy);
     set.features
         .retain(|feature| !options.withheld_features.contains(feature));
+    // vphone-linux: `M2V_NO_FRAGMENT_ORDERING=1` withholds the device's fragment orderings, as a
+    // device without them (Honeykrisp on Apple's M1 and M2) has none: a test of the paths that
+    // fetch and order raster order groups without them on a device that has them.
+    if std::env::var_os("M2V_NO_FRAGMENT_ORDERING").is_some_and(|v| v == "1") {
+        set.features.retain(|feature| {
+            !matches!(
+                feature,
+                VkFeature::FragmentShaderPixelInterlock
+                    | VkFeature::FragmentShaderSampleInterlock
+                    | VkFeature::RasterizationOrderColorAttachmentAccess
+                    | VkFeature::RasterizationOrderDepthAttachmentAccess
+                    | VkFeature::RasterizationOrderStencilAttachmentAccess
+            )
+        });
+    }
     let host_memory = VkExtension::ExtExternalMemoryHost;
     if description.extensions.contains(&host_memory) {
         set.extensions.insert(host_memory);

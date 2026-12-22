@@ -225,7 +225,10 @@ pub(super) fn plan(cx: &mut SelectCx<'_>) -> Result<(), Error> {
         }
         // The attachment's input attachment, which a `[[color(n)]]` read of it shares (`color`).
         cx.descriptors.input_attachments = cx.descriptors.input_attachments.saturating_add(1);
-        cx.facts.insert(RuntimeFact::FramebufferFetch { color });
+        {
+            super::fetch::note_unordered(cx);
+            cx.facts.insert(RuntimeFact::FramebufferFetch { color });
+        }
         planned.insert(
             color,
             InputBlend {
@@ -294,7 +297,10 @@ fn merged(
         let kept = fetch::kept_channels(a.pixel_format, a.write_mask, true);
         let kept = crate::metal::state::color_write_mask(kept).map_err(tied)?;
         cx.facts.insert(RuntimeFact::WordInputMerge { color, kept });
-        cx.facts.insert(RuntimeFact::FramebufferFetch { color });
+        {
+            super::fetch::note_unordered(cx);
+            cx.facts.insert(RuntimeFact::FramebufferFetch { color });
+        }
         cx.families.arith.converts(form);
         cx.descriptors.input_attachments = cx.descriptors.input_attachments.saturating_add(1);
         planned.insert(
@@ -389,7 +395,10 @@ fn rotated(
             }
             // The attachment's input attachment.
             cx.descriptors.input_attachments = cx.descriptors.input_attachments.saturating_add(1);
-            cx.facts.insert(RuntimeFact::FramebufferFetch { color });
+            {
+                super::fetch::note_unordered(cx);
+                cx.facts.insert(RuntimeFact::FramebufferFetch { color });
+            }
             // The result is the device's to convert to its code; the blend is Metal's where the
             // module states its math (Metal clamps the output first, so none of the output's
             // arithmetic folds into it), as the storage form's is.

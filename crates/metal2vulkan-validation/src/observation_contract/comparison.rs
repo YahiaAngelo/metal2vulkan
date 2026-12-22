@@ -339,6 +339,7 @@ pub fn allowance(note: PrecisionNote) -> Allowance {
         | N::DiscardDropsSimdgroupStores
         | N::HelperBranchDropsSimdgroupStores
         | N::UnorderedFetchWithinDraw
+        | N::UnorderedRasterOrderGroups
         | N::NativeLogicOperation
         | N::NativeFloat8 => Allowance::Unbounded,
     }

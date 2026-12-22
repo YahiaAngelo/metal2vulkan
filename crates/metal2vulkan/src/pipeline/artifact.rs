@@ -2373,6 +2373,16 @@ pub enum PrecisionNote {
     /// Validation derives no tolerance from it: a difference stays a mismatch, which the note
     /// explains.
     NativeFloat8,
+    /// vphone-linux: a fragment function names a raster order group (on something other than a
+    /// color read, which [`UnorderedFetchWithinDraw`](Self::UnorderedFetchWithinDraw) covers)
+    /// on a device with no fragment interlock (Honeykrisp on Apple's M1 and M2): its body runs
+    /// outside any critical section, so the accesses in the group of overlapping fragments of
+    /// one draw run in no order, where Metal orders them in primitive order. Those of different
+    /// draws keep the order the render pass's barriers give them. Exact for a draw whose
+    /// primitives do not overlap at a pixel.
+    ///
+    /// Validation derives no tolerance from it: a difference stays a mismatch for review.
+    UnorderedRasterOrderGroups,
 }
 
 /// The math mode of an entry's module, which decides, on a device whose `float` functions are

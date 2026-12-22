@@ -93,9 +93,8 @@ pub(super) fn plan(
     // A blend the function computes over an ordered read of the attachment (the storage form, or
     // over the input attachment, `lower::fragment`), on a device that orders fetch in neither
     // form: refused naming the two orderings.
-    if blended && crate::lower::fragment::fetch::fetch_unordered(cx.profile) {
-        return Err(crate::lower::fragment::fetch::unordered_extended_fetch().into());
-    }
+    // vphone-linux: a device that orders fetch in neither form computes it over the input
+    // attachment too (`fetch::inputs_order`), so none is refused here.
     if blended || !matches!(fmt, FloatFmt::F32 | FloatFmt::Half) {
         return Err(Unsupported::not_implemented(Feature::Format).into());
     }

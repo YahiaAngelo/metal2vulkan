@@ -360,10 +360,24 @@ pub(crate) fn interlock_orders(p: &DeviceProfile) -> bool {
     !f.rasterization_order_color_access && f.pixel_interlock
 }
 
-/// Whether `p` orders framebuffer fetch through rasterization-order input attachments (lavapipe):
-/// rasterization-order color attachment access, which [`interlock_orders`] excludes.
+/// Whether `p` fetches through input attachments: in rasterization order where it has
+/// rasterization-order color attachment access (lavapipe), which [`interlock_orders`] excludes,
+/// and ordered between draws alone where it has neither that access nor the pixel interlock
+/// ([`fetch_unordered`], vphone-linux: Honeykrisp on Apple's M1 and M2), where a blend or a
+/// merge the function computes over its read takes the input attachment as on lavapipe, noted
+/// as every such read is ([`note_unordered`]).
 pub(crate) fn inputs_order(p: &DeviceProfile) -> bool {
-    p.fields().fragment.rasterization_order_color_access
+    p.fields().fragment.rasterization_order_color_access || fetch_unordered(p)
+}
+
+/// vphone-linux: note, for a function that reads a color attachment as an input attachment, that
+/// the read is ordered between draws alone on a device that orders fetch in neither form
+/// ([`fetch_unordered`]): `PrecisionNote::UnorderedFetchWithinDraw`.
+pub(crate) fn note_unordered(cx: &mut SelectCx<'_>) {
+    if fetch_unordered(cx.profile) {
+        cx.precision
+            .insert(crate::pipeline::artifact::PrecisionNote::UnorderedFetchWithinDraw);
+    }
 }
 
 /// Whether `p` orders framebuffer fetch in neither form: no rasterization-order color attachment
@@ -371,9 +385,11 @@ pub(crate) fn inputs_order(p: &DeviceProfile) -> bool {
 /// the consumer's barrier of the subpass's dependency on itself orders after the earlier draws'
 /// writes but not after an overlapping earlier fragment of the same draw
 /// (`PrecisionNote::UnorderedFetchWithinDraw`, `color`); a blend or a merge the function computes
-/// over its own read ([`unordered_extended_fetch`]) is refused.
+/// over its own read takes the input attachment too (vphone-linux, [`inputs_order`]), where
+/// upstream refuses it ([`unordered_extended_fetch`]).
 pub(crate) fn fetch_unordered(p: &DeviceProfile) -> bool {
-    !interlock_orders(p) && !inputs_order(p)
+    let f = p.fields().fragment;
+    !f.rasterization_order_color_access && !f.pixel_interlock
 }
 
 /// The refusal of a blend into an extended-range attachment, or of a write of some of the codes
@@ -1349,9 +1365,8 @@ pub(crate) fn extended_range_blend(
         alpha_operation: O::Add,
     };
     if !interlock_orders(p) {
-        if fetch_unordered(p) {
-            return Err(unordered_extended_fetch());
-        }
+        // vphone-linux: a device that orders fetch in neither form blends over the input
+        // attachment too, ordered between draws alone ([`inputs_order`]).
         // The blend over the input attachment: the attachment's raw format a color attachment,
         // and the blend Metal's model's.
         let usages = BTreeSet::from([FormatUsage::ColorAttachment]);

@@ -376,8 +376,12 @@ pub fn finish(cx: &mut SelectCx<'_>, m: &mut Meter) -> Result<(), Error> {
         return Err(Unsupported::not_implemented(Feature::FramebufferFetch).into());
     }
     let storage = !cx.families.fragment.fetch.is_empty() || shadow || input_shadows;
-    let interlock = if rog::declared(cx) || cx.families.fragment.imageblock.is_some() || storage {
+    // vphone-linux: a raster order group alone runs unordered on a device with no interlock
+    // (`rog::group_mode`).
+    let interlock = if cx.families.fragment.imageblock.is_some() || storage {
         Some(rog::mode(cx)?)
+    } else if rog::declared(cx) {
+        rog::group_mode(cx)?
     } else {
         None
     };
