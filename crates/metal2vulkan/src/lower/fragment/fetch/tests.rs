@@ -1177,9 +1177,11 @@ fn an_extended_range_blend_follows_the_ordered_storage_form() {
             )],
         ],
     );
+    // vphone-linux: without either ordering the blend takes the input attachment, ordered
+    // between draws alone (`inputs_order`): no refusal names the two.
     for stem in ["vk12-floor", "roadmap-2022"] {
         let p = profile(stem, &[]);
-        assert_eq!(
+        assert_ne!(
             extended_range_blend(PixelFormat::BGRA10XR, &p),
             Err(unordered.clone()),
             "{stem}"

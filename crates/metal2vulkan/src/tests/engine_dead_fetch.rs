@@ -176,7 +176,11 @@ fn a_framebuffer_read_dead_after_specialization_takes_no_fetch_form() {
                     let noted = (pipe.stages.iter()).any(|s| {
                         (s.precision_notes).contains(&PrecisionNote::UnorderedFetchWithinDraw)
                     });
-                    assert_eq!(noted, !inputs_order(&p), "{what}, live");
+                    assert_eq!(
+                        noted,
+                        crate::lower::fragment::fetch::fetch_unordered(&p),
+                        "{what}, live"
+                    );
                 }
             }
         }

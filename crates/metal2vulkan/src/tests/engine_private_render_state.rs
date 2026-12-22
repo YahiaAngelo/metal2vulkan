@@ -743,9 +743,17 @@ fn the_logic_operation_draws_as_metal_s_or_is_refused() {
         ],
     ));
     let d = with(PixelFormat::RGBA8Unorm, false, Some(10));
+    // vphone-linux: the operation takes the input attachment, ordered between draws alone
+    // (`fetch::inputs_order`), noted; another gap may still refuse it, but never by naming the
+    // orderings.
     match unordered.compile_render_pipeline(&d, &Budget::standard()) {
-        Err(e) => assert_eq!(e, wanted),
-        Ok(_) => panic!("xor compiled without an ordered fetch"),
+        Err(e) => assert_ne!(e, wanted),
+        Ok(pipe) => assert!(
+            (pipe.stages.iter()).any(|s| s
+                .precision_notes
+                .contains(&crate::pipeline::artifact::PrecisionNote::UnorderedFetchWithinDraw)),
+            "xor over the input attachment, not noted"
+        ),
     }
     // Copy needs no operation there either.
     compile(

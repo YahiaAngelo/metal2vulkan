@@ -307,6 +307,7 @@ fn an_unordered_device_names_what_an_extended_range_blend_needs() {
         F::OneMinusSourceAlpha,
     ];
     let wanted = crate::lower::fragment::fetch::unordered_extended_fetch();
+    let mut compiled = 0;
     for stem in ["vk12-floor", "roadmap-2022"] {
         let dev = device(stem);
         assert!(
@@ -324,6 +325,7 @@ fn an_unordered_device_names_what_an_extended_range_blend_needs() {
                 // refusal names them; another gap of the profile may still refuse the pipeline.
                 match dev.compile_render_pipeline(&d, &Budget::standard()) {
                     Ok(pipe) => {
+                        compiled += 1;
                         assert_eq!(pipe.graphics.input_attachments.len(), 1, "{what}");
                     }
                     Err(Error::Unsupported(u)) => {
@@ -347,6 +349,8 @@ fn an_unordered_device_names_what_an_extended_range_blend_needs() {
             );
         }
     }
+    // roadmap-2022 blends every form over the input attachment.
+    assert!(compiled > 0, "no unordered profile blends");
 }
 
 /// An unblended write of some of the codes one word holds (`BGR10_XR`'s and its twin's word, the

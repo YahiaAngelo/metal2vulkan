@@ -619,9 +619,13 @@ fn metal_properties_report_d3_d4_values() {
     let has = |f: &Feature| m.unsupported_features.iter().any(|u| u.feature == *f);
     // 64-bit integers are two words without `shaderInt64`, on every pipeline.
     assert!(!has(&Feature::Int64Arithmetic));
-    for f in [Feature::ArgumentBufferPointers, Feature::RasterOrderGroups] {
-        assert!(has(&f), "vk12-floor should report {f:?}");
-    }
+    assert!(
+        has(&Feature::ArgumentBufferPointers),
+        "vk12-floor should report ArgumentBufferPointers"
+    );
+    // vphone-linux: raster order groups run unordered within a draw without an interlock
+    // (`PrecisionNote::UnorderedRasterOrderGroups`), a note, not a refusal.
+    assert!(!has(&Feature::RasterOrderGroups));
     // Neither rasterization-order access nor the pixel interlock: framebuffer fetch reads input
     // attachments ordered between draws, a note, not a refusal.
     let fragment = floor.profile().fields().fragment;
