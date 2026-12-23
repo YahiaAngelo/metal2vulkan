@@ -870,3 +870,33 @@ fn moltenvk_warns_of_each_color_attachment_it_cannot_blend() {
         assert!(desc.driver_facts().contains(&BLENDLESS), "{version}");
     }
 }
+
+/// vphone-linux: Borealis (Mesa's driver of Apple's GPUs, by its own driver ID or Honeykrisp's)
+/// reads center varyings at the pixel center, and its own driver ID takes no 16-bit color outputs,
+/// though the device lists `storageInputOutput16`.
+#[test]
+fn borealis_reads_center_varyings_and_takes_no_16_bit_outputs() {
+    use crate::device::driver_facts::AURORA_BOREALIS;
+    use crate::device::requirements::{VkFeature, VkProperty};
+    use crate::device::{Device, DevicePolicy};
+    let profile = |driver| {
+        let mut d = super::profile("nvidia-rtx5080-laptop");
+        d.features.insert(VkFeature::StorageInputOutput16);
+        d.driver_id = Some(driver);
+        d.vendor_id = 0x10005;
+        d.device_id = 0x6000;
+        Device::new(d, DevicePolicy::default())
+            .expect("a device")
+            .profile()
+            .clone()
+    };
+    for (driver, sixteen) in [(AURORA_BOREALIS, false), (DriverId::MESA_HONEYKRISP, true)] {
+        let p = profile(driver);
+        let f = p.fields();
+        assert!(f
+            .enabled
+            .properties
+            .contains(&VkProperty::MetalCenterVaryings));
+        assert_eq!(f.leaf.input_output_16bit, sixteen, "{driver:?}");
+    }
+}

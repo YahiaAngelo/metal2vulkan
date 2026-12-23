@@ -27,6 +27,9 @@ use crate::vk::{DriverId, DynamicState, Format, FormatFeatureFlags2, PrimitiveTo
 use std::borrow::Cow;
 use std::collections::BTreeSet;
 
+/// `VK_DRIVER_ID_AURORA_BOREALIS`, which `ash` does not name yet.
+pub(super) const AURORA_BOREALIS: DriverId = DriverId::from_raw(35);
+
 /// One driver measured to have the fact `F`, at every release.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Measured<F> {
@@ -160,6 +163,8 @@ pub(crate) fn among<F: Copy + Ord>(
 /// one sample read values off by up to a tile on thin triangles (MercuryPoster's arc mesh, in a
 /// replay of its frame), which the iterator reads at the pixel center. The row names no vendor:
 /// Honeykrisp drives Apple's GPUs alone, and reports Mesa's vendor ID and no device ID for them.
+/// Its fork Borealis reports a driver ID of its own since Mesa 27.0 ([`AURORA_BOREALIS`]) and
+/// takes the same row.
 ///
 /// The two color-write conversions, measured by `runtime_lane::color_writes` through the device's
 /// own conversion (at the scratch commit 9bc673b64, 2026-10-07, and our probe on the UHD 770 the
@@ -589,6 +594,12 @@ pub(crate) const DEVIATIONS: &[Measured<DriverDeviation>] = &[
     Measured {
         fact: DriverDeviation::MetalCenterVaryings,
         driver: DriverId::MESA_HONEYKRISP,
+        vendor: None,
+        device: None,
+    },
+    Measured {
+        fact: DriverDeviation::MetalCenterVaryings,
+        driver: AURORA_BOREALIS,
         vendor: None,
         device: None,
     },

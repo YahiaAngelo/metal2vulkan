@@ -168,13 +168,16 @@ fn sample_rate(objects: &[IoObject]) -> bool {
 
 /// vphone-linux: the interlock mode of a function that names a raster order group and keeps no
 /// imageblock or storage attachment, which need [`mode`]: [`mode`]'s where the device has an
-/// interlock that serves it, else none, on a device with no interlock at all (Honeykrisp on
-/// Apple's M1 and M2), where the body runs unordered within a draw, noted
-/// `PrecisionNote::UnorderedRasterOrderGroups`. Upstream refuses such a function
-/// (`RasterOrderGroups`), and iOS's draw many.
+/// interlock that serves it, else none, where the body runs unordered within a draw, noted
+/// `PrecisionNote::UnorderedRasterOrderGroups`: on a device with no interlock at all (Honeykrisp
+/// on Apple's M1 and M2 before Mesa 27.0), and for a pixel-rate function on one with the sample
+/// interlock alone (Borealis since). Upstream refuses such a function (`RasterOrderGroups`), and
+/// iOS's draw many.
 pub(super) fn group_mode(cx: &mut SelectCx<'_>) -> Result<Option<ExecMode>, Error> {
     let f = cx.profile.fields().fragment;
-    if cx.stage == Stage::Fragment && !f.pixel_interlock && !f.sample_interlock {
+    let served =
+        f.pixel_interlock || (f.sample_interlock && sample_rate(&cx.families.stage_io.objects));
+    if cx.stage == Stage::Fragment && !served {
         cx.precision
             .insert(crate::pipeline::artifact::PrecisionNote::UnorderedRasterOrderGroups);
         return Ok(None);

@@ -207,7 +207,12 @@ fn derive_fields(
         storage_buffer_16bit: has(VkFeature::StorageBuffer16BitAccess),
         uniform_buffer_16bit: has(VkFeature::UniformAndStorageBuffer16BitAccess),
         push_constant_16bit: has(VkFeature::StoragePushConstant16),
-        input_output_16bit: has(VkFeature::StorageInputOutput16),
+        // vphone-linux: not on Borealis, which lists it on Apple's M1 and M2 since Mesa 27.0: with
+        // `half` color outputs declared in 16 bits (`stage_io::plan::half_variable`, this field's
+        // one use) iOS's widget renderer drew no text, and with them in `float` it draws it, on
+        // the M1 Pro (G13S C0), Mesa 27.0.0-devel (git-d3ab9bb2a0). No draw is refused.
+        input_output_16bit: has(VkFeature::StorageInputOutput16)
+            && desc.driver_id != Some(super::driver_facts::AURORA_BOREALIS),
         workgroup_explicit_layout: has(VkFeature::WorkgroupMemoryExplicitLayout),
         workgroup_explicit_layout_8bit: has(VkFeature::WorkgroupMemoryExplicitLayout8BitAccess),
         workgroup_explicit_layout_16bit: has(VkFeature::WorkgroupMemoryExplicitLayout16BitAccess),
