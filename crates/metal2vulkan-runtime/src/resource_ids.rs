@@ -532,6 +532,18 @@ impl ResourceIds {
         self.space(space).reserve(ids)
     }
 
+    /// Keep those of `ids` that `space` has free from plain allocation
+    /// ([`Device::reserve_resource_ids_late`]).
+    pub(super) fn reserve_late(&mut self, space: IdSpace, ids: &[ResourceId]) {
+        let space = self.space(space);
+        for id in ids.iter().filter(|id| id.0 != 0) {
+            space.plain.keep_everywhere(id.0);
+        }
+        space
+            .pool_size
+            .store(space.plain.size, Ordering::Release);
+    }
+
     /// Whether `space`'s pool handed out an ID or took a reservation ([`Pool::started`]).
     pub(super) fn started(&mut self, space: IdSpace) -> bool {
         self.space(space).plain.started()
@@ -679,6 +691,8 @@ struct Space {
     /// The pool's size, as the step that grew it left it, for a read without the IDs' lock
     /// ([`ResourceIds::sampler_id_reads`]). Only a plain ID or a reservation grows a pool.
     pool_size: Arc<AtomicU64>,
+    /// Past every ID a resource took ([`Device::resource_ids_top`]).
+    top: u64,
 }
 
 impl Space {
@@ -688,6 +702,7 @@ impl Space {
             plain: Pool::new(space.first_pool()),
             slots: BTreeMap::new(),
             pool_size: Arc::new(AtomicU64::new(space.first_pool())),
+            top: 1,
         }
     }
 
@@ -737,6 +752,8 @@ pub(super) struct Pool {
     started: bool,
     /// Whether the device made the pool before anything started it ([`Pool::make`]).
     made: bool,
+    /// The lowest ID plain allocation hands out ([`Pool::start_from`]).
+    floor: u64,
 }
 
 impl Pool {
@@ -750,6 +767,7 @@ impl Pool {
             fits: BTreeMap::new(),
             started: false,
             made: false,
+            floor: 1,
         };
         pool.add(1, size);
         pool
@@ -873,6 +891,39 @@ impl Pool {
         }
     }
 
+    /// No ID below `floor` is free from now on, one given back later included.
+    pub(super) fn start_from(&mut self, floor: u64) {
+        self.floor = self.floor.max(floor);
+        while self.floor >= self.size {
+            self.grow();
+        }
+        let below: Vec<_> = (self.ranges.range(..(floor, 0)))
+            .flat_map(|(&range, &copies)| std::iter::repeat_n(range, copies as usize))
+            .collect();
+        for (start, end) in below {
+            self.remove(start, end);
+            self.put(floor, end);
+        }
+        self.started = true;
+    }
+
+    /// [`Pool::keep`] once the ranges may overlap: `id` leaves every free range that holds it.
+    pub(super) fn keep_everywhere(&mut self, id: u64) {
+        while id >= self.size {
+            self.grow();
+        }
+        let holding = |pool: &Pool| {
+            (pool.ranges.range(..=(id, u64::MAX)).rev())
+                .map(|(&range, _)| range)
+                .find(|&(_, end)| end > id)
+        };
+        while let Some((start, end)) = holding(self) {
+            self.remove(start, end);
+            self.put(start, id);
+            self.put(id + 1, end);
+        }
+    }
+
     /// The ID plain allocation hands out next, now handed out: the lowest of the smallest free
     /// range, the lower range of two alike; the pool doubles where none is free. An ID that is
     /// out where overlapping ranges hold it twice is handed out again, as Metal's pool hands it
@@ -901,6 +952,9 @@ impl Pool {
     /// at it and the one starting past it, which change in place; with neither, it is a new
     /// range (the type's docs).
     pub(super) fn give(&mut self, id: u64) {
+        if id < self.floor {
+            return;
+        }
         let below = self.ending_at(id);
         let above = self
             .ranges
@@ -1019,6 +1073,7 @@ impl IdHold {
             IdPlacement::At(ResourceId(id)) if id > 0 => (id, false),
             _ => (of.take_plain(), true),
         };
+        of.top = of.top.max(id.saturating_add(1));
         if space == IdSpace::Sampler {
             all.count_sampler_id(true);
         }
@@ -1371,6 +1426,64 @@ impl Device {
         ids: &[ResourceId],
     ) -> Result<(), Error> {
         self.at_serving(|device| device.reserve_resource_ids_now(kind, ids))
+    }
+
+    /// [`Device::reserve_resource_ids`] that counts late too (vphone-linux's extension): once the
+    /// device handed out a texture or sampler state ID, or took a reservation, `ids` that are free
+    /// are still kept from plain allocation for the device's life. One handed out stays with its
+    /// resource. For a device that several guests' tasks share, each with a reservation of its
+    /// own after a restore, where Metal gives each task a process and so a device.
+    pub fn reserve_resource_ids_late(
+        &self,
+        kind: ResourceIdKind,
+        ids: &[ResourceId],
+    ) -> Result<(), Error> {
+        self.at_serving(|device| {
+            let space = match kind {
+                ResourceIdKind::Texture => IdSpace::Texture,
+                ResourceIdKind::SamplerState => IdSpace::Sampler,
+                _ => return device.reserve_resource_ids_now(kind, ids),
+            };
+            if !device.reservation_closed(kind) {
+                return device.reserve_resource_ids_now(kind, ids);
+            }
+            for &ResourceId(id) in ids {
+                check_limit("reserve_resource_ids_late", id, RESERVED_POOL_LIMIT)?;
+            }
+            lock(&device.shared().resource_ids).reserve_late(space, ids);
+            Ok(())
+        })
+    }
+
+    /// Past every texture or sampler state ID (`kind`) a resource of the device took so far,
+    /// plain or placed (vphone-linux's extension); 1 for another kind.
+    pub fn resource_ids_top(&self, kind: ResourceIdKind) -> u64 {
+        let device = self.current();
+        let mut ids = lock(&device.shared().resource_ids);
+        match kind {
+            ResourceIdKind::Texture => ids.space(IdSpace::Texture).top,
+            ResourceIdKind::SamplerState => ids.space(IdSpace::Sampler).top,
+            _ => 1,
+        }
+    }
+
+    /// Plain texture or sampler state IDs (`kind`) at `floor` or past it from now on
+    /// (vphone-linux's extension): the ones below belong to a guest restored onto the device,
+    /// which places its resources at them again as it uses them. Nothing for another kind.
+    pub fn plain_resource_ids_from(&self, kind: ResourceIdKind, floor: u64) {
+        let space = match kind {
+            ResourceIdKind::Texture => IdSpace::Texture,
+            ResourceIdKind::SamplerState => IdSpace::Sampler,
+            _ => return,
+        };
+        let device = self.current();
+        let mut ids = lock(&device.shared().resource_ids);
+        let space = ids.space(space);
+        space.plain.start_from(floor);
+        space.top = space.top.max(floor);
+        space
+            .pool_size
+            .store(space.plain.size, Ordering::Release);
     }
 
     /// [`Device::reserve_resource_ids`] on the generation that serves (`device/line.rs`).

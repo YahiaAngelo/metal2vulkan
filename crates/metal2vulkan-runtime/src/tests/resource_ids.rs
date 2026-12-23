@@ -5,7 +5,7 @@
 use super::capabilities::{committed_descriptions, created};
 use crate::resource_ids::{
     check_capacity, texture_arrays, ArrayBound, Holder, IdHold, IdPlacement, IdSpace, ResourceId,
-    ResourceIds,
+    Pool, ResourceIds,
 };
 use crate::Error;
 use metal2vulkan::bind::HANDLE_TABLE_CAPACITY;
@@ -745,4 +745,34 @@ fn texture_arrays_reach_no_further_than_the_handle_table() {
     ] {
         assert_eq!(arrays.get(stem), Some(&want), "{stem}");
     }
+}
+
+/// vphone-linux: a reservation once IDs are out still keeps the free ones of its own, wherever
+/// free ranges hold them, and leaves the ones that are out to their resources.
+#[test]
+fn a_late_reservation_keeps_the_ids_still_free() {
+    let mut pool = Pool::new(8);
+    assert_eq!([pool.take(), pool.take()], [1, 2]);
+    // 2 is out; 4 is free; 20 is past the pool's size, which grows over it.
+    for id in [2, 4, 20] {
+        pool.keep_everywhere(id);
+    }
+    let free: Vec<u64> = (3..32).filter(|id| ![4, 20].contains(id)).collect();
+    let mut next: Vec<u64> = free.iter().map(|_| pool.take()).collect();
+    next.sort_unstable();
+    assert_eq!(next, free);
+    pool.give(2);
+    assert_eq!(pool.take(), 2, "it was its resource's, not reserved");
+}
+
+/// vphone-linux: past a floor no lower ID is handed out, not one given back either.
+#[test]
+fn plain_ids_start_from_a_floor() {
+    let mut pool = Pool::new(8);
+    let first = pool.take();
+    pool.start_from(20);
+    assert_eq!([pool.take(), pool.take()], [20, 21]);
+    pool.give(first);
+    pool.give(20);
+    assert_eq!([pool.take(), pool.take()], [20, 22]);
 }
