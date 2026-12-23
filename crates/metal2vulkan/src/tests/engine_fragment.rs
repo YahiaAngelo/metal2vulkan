@@ -505,28 +505,20 @@ fn framebuffer_fetch_reads_in_an_ordered_form_where_the_device_has_one() {
             // A color input in a raster order group needs the interlock where rasterization-order
             // access orders the read; with neither ordered form the group orders the read alone
             // (below).
-            // vphone-linux: with no interlock at all the group runs unordered within a draw,
-            // noted (`PrecisionNote::UnorderedRasterOrderGroups`); with the sample interlock alone
-            // it is refused.
+            // vphone-linux: without the pixel interlock the group of this pixel-rate function runs
+            // unordered within a draw, noted (`PrecisionNote::UnorderedRasterOrderGroups`), with
+            // the sample interlock alone too.
             if entry == "fetch_ordered"
                 && !frag.pixel_interlock
                 && frag.rasterization_order_color_access
             {
-                if frag.sample_interlock {
-                    assert_eq!(
-                        refusal(&bc, entry, &strict),
-                        (Feature::RasterOrderGroups, pixel_interlock()),
-                        "{stem}"
-                    );
-                } else {
-                    let a = compile_with(&bc, entry, &strict, &fetch_state(colors, formats, false))
-                        .unwrap_or_else(|e| panic!("{entry} on {stem}: {e}"));
-                    assert!(
-                        a.precision
-                            .contains(&PrecisionNote::UnorderedRasterOrderGroups),
-                        "{entry} on {stem}"
-                    );
-                }
+                let a = compile_with(&bc, entry, &strict, &fetch_state(colors, formats, false))
+                    .unwrap_or_else(|e| panic!("{entry} on {stem}: {e}"));
+                assert!(
+                    a.precision
+                        .contains(&PrecisionNote::UnorderedRasterOrderGroups),
+                    "{entry} on {stem}"
+                );
                 continue;
             }
             let clean = fetch_state(colors, formats, false);
@@ -4782,10 +4774,11 @@ fn raster_order_groups_run_the_body_inside_the_interlock() {
         let f = p.fields();
         for entry in entries {
             if !f.fragment.pixel_interlock {
-                // vphone-linux: with no interlock at all the body runs unordered within a draw,
-                // noted (`PrecisionNote::UnorderedRasterOrderGroups`).
+                // vphone-linux: with no interlock that serves it the body runs unordered within a
+                // draw, noted (`PrecisionNote::UnorderedRasterOrderGroups`).
                 match compile(&bc, entry, &p) {
-                    Ok(a) if !f.fragment.sample_interlock => assert!(
+                    Ok(_) if f.fragment.sample_interlock && entry == "rog_sample" => {}
+                    Ok(a) => assert!(
                         a.precision
                             .contains(&PrecisionNote::UnorderedRasterOrderGroups),
                         "{entry} on {stem}: not noted"
@@ -4864,7 +4857,8 @@ fn a_group_of_color_outputs_alone_needs_no_interlock() {
 }
 
 /// With only sample interlock, a function that runs at sample rate is ordered per sample (Metal's
-/// own ordering at sample rate), and a pixel-rate one is refused.
+/// own ordering at sample rate), and a pixel-rate one runs unordered within a draw, noted
+/// (vphone-linux; upstream refuses it).
 #[test]
 fn sample_interlock_orders_only_sample_rate_functions() {
     let Some(bc) = fixture("fragment_rog") else {
@@ -4876,10 +4870,14 @@ fn sample_interlock_orders_only_sample_rate_functions() {
     check_interlocked(&m, ExecMode::SampleInterlockOrdered, "rog_sample");
     let a = compile(&bc, "rog_sample", &p).expect("rog_sample");
     link_and_validate(&a, &p).expect("L3");
-    assert_eq!(
-        refusal(&bc, "rog_buffer", &p),
-        (Feature::RasterOrderGroups, pixel_interlock())
-    );
+    assert!(!a
+        .precision
+        .contains(&PrecisionNote::UnorderedRasterOrderGroups));
+    let a = compile(&bc, "rog_buffer", &p).expect("rog_buffer");
+    link_and_validate(&a, &p).expect("L3");
+    assert!(a
+        .precision
+        .contains(&PrecisionNote::UnorderedRasterOrderGroups));
 }
 
 /// A loop in a raster order group runs inside the interlocked body, which the entry calls once
